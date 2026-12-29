@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "../config/api";
+import type { Record as AlbumRecord } from "../domain/album";
 import type { DiscogsAlbum, RecordRequestRepository } from "../domain/recordRequest";
 import { http } from "../lib/httpClient";
 
@@ -8,6 +9,9 @@ export function createRecordRequestService(baseUrl: string = API_BASE_URL): Reco
   return {
     async send(request) {
       await http(`${root}/`, { method: "POST", body: request });
+    },
+    async available(artist, title, signal) {
+      return http<AlbumRecord[]>(`${root}/available/`, { query: { artist, title }, signal });
     },
     async searchDiscogs(query, signal) {
       const data = await http<{ results: DiscogsAlbum[] }>(`${root}/discogs/`, { query: { q: query }, signal });

@@ -3,6 +3,7 @@ import { Link, Navigate } from "react-router-dom";
 import { Button } from "../../components/Button";
 import { Toast } from "../../components/Toast";
 import { PresaleAlertsToggle } from "../../components/presales/PresaleAlertsToggle";
+import { CartSuggestionsToggle } from "./CartSuggestionsToggle";
 import { useAuth } from "../../app/providers/AuthProvider";
 import { useSeo } from "../../app/hooks/useSeo";
 
@@ -136,6 +137,7 @@ export function ProfilePage() {
       )}
 
       <PresaleAlertsToggle />
+      <CartSuggestionsToggle />
 
       <div className="grid gap-4 md:grid-cols-[1.2fr,0.8fr]">
         <div className="rounded-2xl border border-navy/10 bg-white/90 p-4 shadow-card sm:p-5">

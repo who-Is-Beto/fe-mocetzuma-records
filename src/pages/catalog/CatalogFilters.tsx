@@ -38,6 +38,8 @@ type PanelProps = {
   params: CatalogParams;
   categories: Category[];
   genres: Genere[];
+  /** Condition codes with results. */
+  conditions: string[];
   artistName: string;
   recordService: RecordRepository;
   onChange: (patch: FilterPatch) => void;
@@ -49,6 +51,7 @@ export function CatalogFilterPanel({
   params,
   categories,
   genres,
+  conditions,
   artistName,
   recordService,
   onChange,
@@ -154,10 +157,11 @@ export function CatalogFilterPanel({
       </fieldset>
 
       {/* Condition */}
+      {conditions.length > 0 && (
       <fieldset>
         <legend className={sectionTitle}>Condición</legend>
         <div className="mt-2 grid grid-cols-2 gap-2">
-          {RECORD_CONDITIONS.map(({ code, label }) => {
+          {RECORD_CONDITIONS.filter(({ code }) => conditions.includes(code)).map(({ code, label }) => {
             const checked = params.condition.includes(code);
             return (
               <label
@@ -182,6 +186,7 @@ export function CatalogFilterPanel({
           })}
         </div>
       </fieldset>
+      )}
     </div>
   );
 }

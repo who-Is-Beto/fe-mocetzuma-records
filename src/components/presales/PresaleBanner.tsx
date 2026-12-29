@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { Presale } from "../../app/domain/presales";
 import { useServiceQuery } from "../../app/hooks";
 import { currency } from "../../app/lib/format";
-import { createPresaleService } from "../../app/services/presaleService";
 import { Img } from "../Img";
 import { closingLabel, daysUntil, minDeposit } from "./presaleText";
+import { fetchPresalesOnce } from "./usePublishedPresales";
 
 const DISMISSED_KEY = "moctezuma-presale-banner-dismissed";
 
@@ -108,10 +108,8 @@ function MobileStack({ presales }: { presales: Presale[] }) {
  */
 export function PresaleBanner() {
   const { pathname } = useLocation();
-  const service = useMemo(() => createPresaleService(), []);
   // A failed list just hides the banner.
-  const fetchPresales = useCallback(() => service.list().catch(() => [] as Presale[]), [service]);
-  const { data } = useServiceQuery<Presale[]>([service], fetchPresales);
+  const { data } = useServiceQuery<Presale[]>([], fetchPresalesOnce);
   const [dismissed, setDismissed] = useState(readDismissed);
 
   const open = (data ?? [])

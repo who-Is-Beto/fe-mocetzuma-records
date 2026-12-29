@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Card } from "../../components/Card";
 import { Button } from "../../components/Button";
 import { CardGridSkeleton } from "../../components/Skeleton";
 import { Modal } from "../../components/Modal";
-import type { Artist, Category, Genere, RecordPage } from "../../app/domain/album";
+import { RECORD_CONDITIONS, type Artist, type Category, type Genere, type RecordFacets, type RecordPage } from "../../app/domain/album";
 import { useServiceQuery } from "../../app/hooks";
 import { createRecordService } from "../../app/services/recordService";
 import { useAuth } from "../../app/providers/AuthProvider";
@@ -25,6 +25,15 @@ import {
   withFilters,
   type FilterPatch,
 } from "./catalogParams";
+
+/** Pages seen in the last minutes, across visits to the catalog: Back from a
+ *  record, pagination and chip toggles are instant. */
+const PAGE_TTL_MS = 2 * 60 * 1000;
+const pageCache = new Map<string, { at: number; page: RecordPage }>();
+const cachedPage = (key: string) => {
+  const hit = pageCache.get(key);
+  return hit && Date.now() - hit.at < PAGE_TTL_MS ? hit.page : undefined;
+};
 
 const EMPTY_PAGE: RecordPage = { count: 0, next: null, previous: null, results: [] };
 
@@ -65,13 +74,17 @@ export const CatalogoPage = () => {
     recordService.getGenres().then(setGenres).catch(() => {});
   }, [recordService]);
 
-  // Pages already seen this visit (Back/Forward and chip toggles are instant).
+  // Visitors usually open a record next: have that page's code ready.
+  useEffect(() => {
+    const timer = setTimeout(() => void import("../records/RecordDetailPage").catch(() => {}), 1500);
+    return () => clearTimeout(timer);
+  }, []);
+
   // Keyed by the whole query string, so every filter combination is distinct.
-  const cacheRef = useRef(new Map<string, RecordPage>());
-  const queryKey = searchParams.toString();
+  const queryKey = `${params.page_size}|${searchParams.toString()}`;
 
   const fetchRecords = useCallback(async () => {
-    const cached = cacheRef.current.get(queryKey);
+    const cached = cachedPage(queryKey);
     if (cached) return cached;
     // Errors propagate: a failed load must not look like "no results".
     const filters = toRecordFilters(params);
@@ -79,17 +92,29 @@ export const CatalogoPage = () => {
       ? await recordService.search({ query: params.search, ...filters })
       : await recordService.list(filters);
     const page = response ?? EMPTY_PAGE;
-    cacheRef.current.set(queryKey, page);
+    pageCache.set(queryKey, { at: Date.now(), page });
     return page;
   }, [recordService, queryKey, params]);
 
-  const { data, isLoading, isError, error, refetch } = useServiceQuery<RecordPage>([recordService, queryKey], fetchRecords);
+  const { data, isLoading, isError, error, refetch } = useServiceQuery<RecordPage>([recordService, queryKey], fetchRecords, {
+    initialData: cachedPage(queryKey),
+  });
+
+  // Only the options that lead somewhere from here. If that lookup fails, all of them.
+  const facetKey = JSON.stringify({
+    ...toRecordFilters(params), query: params.search, page: undefined, page_size: undefined, ordering: undefined,
+  });
+  const fetchFacets = useCallback(() => recordService.getFacets(JSON.parse(facetKey)), [recordService, facetKey]);
+  const { data: facets, isError: facetsFailed } = useServiceQuery<RecordFacets>([recordService, facetKey], fetchFacets);
+  // What's already picked always stays listed, so it can be unpicked.
+  const offered = (key: keyof RecordFacets, value: string, picked: string[]) =>
+    facetsFailed || Boolean(facets && (facets[key].includes(value) || picked.includes(value)));
   // DRF answers 404 for ?page= past the last page.
   const pageGone = isError && error instanceof HttpError && error.status === 404 && params.page > 1;
 
   const artistName = params.artist
     ? (pickedArtist?.slug === params.artist && pickedArtist.name) ||
-      data?.results.find((r) => r.artist?.slug === params.artist)?.artist.name ||
+      data?.results.find((r) => r.artist?.slug === params.artist)?.artist?.name ||
       nameFromSlug(params.artist)
     : "";
 
@@ -117,8 +142,9 @@ export const CatalogoPage = () => {
   const panel = (
     <CatalogFilterPanel
       params={params}
-      categories={categories}
-      genres={genres}
+      categories={categories.filter((c) => offered("categories", c.slug, [params.category]))}
+      genres={genres.filter((g) => offered("generes", g.slug, [params.genere]))}
+      conditions={RECORD_CONDITIONS.map((c) => c.code).filter((code) => offered("conditions", code, params.condition))}
       artistName={artistName}
       recordService={recordService}
       onChange={applyFilters}
@@ -209,15 +235,22 @@ export const CatalogoPage = () => {
           ) : (
             <div
               aria-busy={isLoading}
-              className={`grid gap-4 sm:grid-cols-2 xl:grid-cols-3 transition-opacity ${isLoading ? "opacity-50" : ""}`}
+              className={`grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3 transition-opacity ${isLoading ? "opacity-50" : ""}`}
             >
               {results.map((record, index) => (
-                <Card
+                // Cards tip up as they scroll in (crate-card); browsers without that
+                // deal in the rows after the first (the LCP) one after the other.
+                <div
                   key={record.id}
-                  record={record}
-                  // First grid row is above the fold: load covers eagerly (LCP).
-                  priority={index < 3}
-                />
+                  className={`crate-card min-w-0 ${index < 3 ? "" : "reveal"}`}
+                  style={{ "--i": Math.min(index - 3, 6) } as CSSProperties}
+                >
+                  <Card
+                    record={record}
+                    // First grid row is above the fold: load covers eagerly (LCP).
+                    priority={index < 3}
+                  />
+                </div>
               ))}
             </div>
           )}

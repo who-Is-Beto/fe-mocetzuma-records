@@ -27,6 +27,9 @@ import { currency } from "../../app/lib/format";
 import { presaleTotals, usePresaleBag } from "../../app/lib/presaleBag";
 import { createPresaleService } from "../../app/services/presaleService";
 import { ARRIVAL_TEXT, DEPOSIT_TEXT } from "../../components/presales/presaleText";
+import type { Record as AlbumRecord } from "../../app/domain/album";
+import { createPreferencesService } from "../../app/services/preferencesService";
+import { BeforeYouPay } from "./BeforeYouPay";
 import { CartPresales, type PresalePay } from "./CartPresales";
 
 const SHIPPING_REQUIRED_FIELDS: Array<keyof ShippingDetails> = [
@@ -280,6 +283,33 @@ export function CartPage() {
   }, [presaleHome, presaleQuoteKey, presaleQuote?.key, presaleService, cartCode, together]);
   const presaleShipping = presaleQuote?.key === presaleQuoteKey ? presaleQuote : null;
 
+  /* ── "Antes de pagar": related records, offered once per visit to the cart ── */
+  const [offered, setOffered] = useState(false);
+  const [offerOpen, setOfferOpen] = useState(false);
+  const [suggestions, setSuggestions] = useState<AlbumRecord[]>([]);
+  // Asked ahead of time, so pressing "pagar" never waits for it.
+  useEffect(() => {
+    if (offered || !canUseCart || !cartCode || !cartSignature) return;
+    let alive = true;
+    cartService
+      .suggestions(cartCode)
+      .then((records) => alive && setSuggestions(records))
+      .catch(() => alive && setSuggestions([]));
+    return () => {
+      alive = false;
+    };
+  }, [offered, canUseCart, cartCode, cartSignature, cartService]);
+
+  const turnOffSuggestions = async () => {
+    setOfferOpen(false);
+    try {
+      await createPreferencesService(() => token ?? null).set({ cart_suggestions: false });
+      showToast("Listo, no te mostraremos más sugerencias. Puedes activarlas en tu perfil.", "success");
+    } catch {
+      showToast("No pudimos guardar tu preferencia. Intenta desde tu perfil.", "error");
+    }
+  };
+
   const handleUpdateQuantity = async (
     itemId: number | string,
     next: number
@@ -367,7 +397,7 @@ export function CartPage() {
     };
   }, []);
 
-  const handleCheckout = async () => {
+  const handleCheckout = async (skipOffer = false) => {
     if (!presaleOnly && (!cartCode || items.length === 0)) return;
     if (!deliveryOption) {
       showToast("Selecciona un método de entrega para continuar.", "error");
@@ -437,6 +467,13 @@ export function CartPage() {
       return;
     }
     if (!cartCode) return;
+
+    // Everything is ready to pay: the one moment to offer something related.
+    if (!skipOffer && !offered && suggestions.length > 0) {
+      setOffered(true);
+      setOfferOpen(true);
+      return;
+    }
 
     setIsCheckingOut(true);
     try {
@@ -893,6 +930,21 @@ export function CartPage() {
           </div>
         </aside>
       </div>
+
+      <BeforeYouPay
+        open={offerOpen}
+        records={suggestions}
+        onAdd={async (record) => {
+          await cartService.addItem(record.id, cartCode);
+          await refetch();
+        }}
+        onContinue={() => {
+          setOfferOpen(false);
+          void handleCheckout(true);
+        }}
+        onClose={() => setOfferOpen(false)}
+        onTurnOff={() => void turnOffSuggestions()}
+      />
 
       {toast ? <Toast message={toast.message} tone={toast.tone} onClose={() => setToast(null)} /> : null}
     </section>

@@ -52,6 +52,8 @@ export type CartRepository = {
     email?: string
   ): Promise<CartResponse>;
   updateItem(itemId: string | number, quantity: number): Promise<CartResponse>;
+  /** Related records to offer before paying; [] when the user turned them off. */
+  suggestions(cartCode: string): Promise<Record[]>;
   quoteShipping(
     cartCode: string,
     zip: string
@@ -120,6 +122,12 @@ export function createCartService(config: CartServiceConfig = {}): CartRepositor
           item_id: itemId,
           quantity
         }
+      });
+    },
+    async suggestions(cartCode: string) {
+      return http<Record[]>(withBase(baseUrl, "/cart/suggestions"), {
+        token: getToken?.() ?? undefined,
+        query: { cart_code: cartCode }
       });
     },
     async quoteShipping(cartCode: string, zip: string) {

@@ -359,6 +359,7 @@ export const T = {
       manageOrders: "Pedidos",
       presales: "Preventas",
       sales: "Ventas",
+      wishlists: "Favoritos",
       manageRoles: "Roles y permisos",
     },
 

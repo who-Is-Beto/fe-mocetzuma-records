@@ -6,7 +6,7 @@ import { useAuth } from "../app/providers/AuthProvider";
 import { PageSkeleton } from "./Skeleton";
 import { Navbar } from "./Navbar";
 import { AdminMaintenanceBar } from "./AdminMaintenanceBar";
-import { CookieBanner } from "./CookieBanner";
+import { ConsentNotice } from "./ConsentNotice";
 import { PresaleBanner } from "./presales/PresaleBanner";
 import { SubscribeBox } from "./presales/SubscribeBox";
 import { resetConsent } from "../app/lib/consent";
@@ -48,7 +48,7 @@ export function Layout({ children }: LayoutProps) {
   // ADMINs, or a custom role allowed to open/close the window (Roles tab).
   const { hasPerm } = useAuth();
   const canManageMaintenance = hasPerm("apiApp.change_siteconfig");
-  const { pathname } = useLocation();
+  const { pathname, state } = useLocation();
   // POP = browser back/forward (or a back button using navigate(-1)).
   const navigationType = useNavigationType();
   // No entrance on the first page of the visit: fading the hero in would
@@ -57,7 +57,9 @@ export function Layout({ children }: LayoutProps) {
   const [navigated, setNavigated] = useState(false);
   // Render-time sync with the path (no effect needed).
   if (!navigated && pathname !== firstPath) setNavigated(true);
-  const pageMotion = !navigated ? "" : navigationType === "POP" ? "page-back" : "page-enter";
+  // A card opening its record: the cover's own transition is the entrance.
+  const morphing = Boolean((state as { record?: unknown } | null)?.record);
+  const pageMotion = !navigated || (morphing && "startViewTransition" in document) ? "" : navigationType === "POP" ? "page-back" : "page-enter";
   // A new page opens at its top; back/forward (POP) keeps the browser's own restore.
   // Only the path counts: filter and tab changes (?query) keep their scroll.
   useLayoutEffect(() => {
@@ -95,7 +97,9 @@ export function Layout({ children }: LayoutProps) {
 
   return (
     <MaintenanceStatusContext.Provider value={{ config, isLoading, refetch }}>
-      <div className="min-h-screen overflow-x-hidden bg-sand text-navy">
+      {/* clip, not hidden: hidden makes this a scroll container, which turns off
+          sticky sidebars and scroll-linked animations inside it. */}
+      <div className="min-h-screen overflow-x-hidden bg-sand text-navy supports-[overflow-x:clip]:overflow-x-clip">
         <div className="relative isolate flex min-h-screen flex-col">
           <div className="pointer-events-none absolute inset-0 -z-20 retro-blob opacity-90" />
           <div className="pointer-events-none absolute -right-20 top-10 -z-10 h-72 w-[52rem] rotate-6 bg-stripes opacity-60 blur-[28px]" />
@@ -147,7 +151,7 @@ export function Layout({ children }: LayoutProps) {
               </div>
             </div>
           </footer>
-          <CookieBanner />
+          <ConsentNotice />
         </div>
       </div>
     </MaintenanceStatusContext.Provider>

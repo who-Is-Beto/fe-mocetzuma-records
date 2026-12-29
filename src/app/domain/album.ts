@@ -9,11 +9,12 @@ export type Record = {
     description?: string;
     image_url?: string;
   };
+  /** null for products that aren't records (turntables, accessories). */
   artist: {
     id: string;
     name: string;
     slug: string;
-  };
+  } | null;
   price: number | string;
   discount_percentage?: number;
   discount_porcentage?: number;
@@ -33,6 +34,10 @@ export type Record = {
   sell_price?: number | string;
   final_sale_price?: number | string | null;
   weight_grams?: number | null;
+  /** People with it in favorites (catalog lists only). */
+  favorites_count?: number;
+  /** Admin responses only: EAN/UPC digits, "" when none is recorded. */
+  barcode?: string;
   /** Admin responses only: whose units the stock is; empty = store stock. */
   owners?: RecordOwnerStock[];
   /** Set on a copy of another record in a different condition (the group's first record). */
@@ -131,6 +136,7 @@ export type RecordInput = {
   items_inside: number;
   weight_grams: number | null;
   category: number | null;
+  barcode?: string;
   /** [] = store stock; one owner gets the whole stock; several must add up to `stock`. */
   owners: { owner: number; quantity?: number }[];
   /** Another condition of this record (the server links it to the group's first one). */
@@ -171,7 +177,35 @@ export const RECORD_CONDITIONS = [
 
 export const conditionInfo = (code: string) => RECORD_CONDITIONS.find((c) => c.code === code);
 
-export type RecordOrdering = "newest" | "price_asc" | "price_desc";
+export type RecordOrdering = "newest" | "price_asc" | "price_desc" | "title_asc" | "title_desc" | "artist_asc" | "artist_desc";
+
+/** A scanned code: the records that have it, or (none yet) the ones it probably is. */
+export type BarcodeResult = { code: string; records: Record[]; suggestions: Record[] };
+
+/** GET /records/facets/: slugs / codes with results under the current filters. */
+export type RecordFacets = { categories: string[]; generes: string[]; conditions: string[] };
+
+/** What deleting every record of an owner does: shared ones only lose that owner's units. */
+export type OwnerRecordsSummary = { deleted: number; shared: number; units: number };
+
+/** One row of Punto de venta → Sin vender. */
+export type StaleRecord = {
+  id: number;
+  title: string;
+  artist: string;
+  category: string;
+  condition: string;
+  cover_image_url?: string | null;
+  cover_thumbs?: CoverThumbs;
+  price: string;
+  /** "0.00" = no cost was recorded. */
+  cost_price: string;
+  discount_porcentage: number;
+  stock: number;
+  owners: RecordOwnerStock[];
+  /** Days on sale. */
+  days: number;
+};
 
 /** Query params shared by /records/ and /search/ (see apply_record_filters). */
 export type RecordFilters = {
@@ -188,6 +222,8 @@ export type RecordFilters = {
   ordering?: RecordOrdering;
   /** Every copy as its own row (Punto de venta); by default one row per release. */
   all_copies?: boolean;
+  /** Admins only: records of this owner id. */
+  owner?: string;
   signal?: AbortSignal;
 };
 
@@ -219,6 +255,16 @@ export interface RecordRepository {
   /** Reassignment + delete run in one DB transaction (409 artist_in_use without a target). */
   deleteArtist(id: Artist["id"], reassign: ArtistReassign): Promise<ArtistDeleteResult>;
   getOwners(): Promise<Owner[]>;
+  findByBarcode(code: string): Promise<BarcodeResult>;
+  /** Stores one photo and resolves to its URL. */
+  uploadPhoto(file: File): Promise<string>;
+  /** Filter options with results; `query` = the search box. */
+  getFacets(params: RecordFilters & { query?: string }): Promise<RecordFacets>;
+  previewOwnerDelete(owner: Owner["id"]): Promise<OwnerRecordsSummary>;
+  deleteOwnerRecords(owner: Owner["id"]): Promise<OwnerRecordsSummary>;
+  /** In-stock records on sale for `days` or more, oldest first. */
+  getStale(days: number): Promise<StaleRecord[]>;
+  discountRecords(ids: StaleRecord["id"][], percent: number): Promise<{ updated: number }>;
   /** Admin: formats and genres. */
   createCategory(input: CatalogTermInput): Promise<Category>;
   updateCategory(id: Category["id"], input: Partial<CatalogTermInput>): Promise<Category>;

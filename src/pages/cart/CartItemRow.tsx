@@ -35,7 +35,7 @@ export function CartItemRow({ item, index = 0, isUpdating = false, onUpdateQuant
   const { record } = item;
   const detailHref = `/records/${record.slug ?? record.id}`;
   const { original, effective, discount, hasDiscount } = getEffectivePrice(record);
-  const artist = record.artist?.name ?? "Artista";
+  const artist = record.artist?.name ?? record.category?.name ?? "";
   const condition = record.condition ? conditionInfo(record.condition) : undefined;
   const atMax = item.quantity >= record.stock;
 

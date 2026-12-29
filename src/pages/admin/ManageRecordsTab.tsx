@@ -6,7 +6,8 @@ import { Button } from "../../components/Button";
 import { Toast } from "../../components/Toast";
 import { Img } from "../../components/Img";
 import { extractErrorMessage } from "../../app/lib/httpClient";
-import type { Record as AlbumRecord } from "../../app/domain/album";
+import type { Owner, Record as AlbumRecord } from "../../app/domain/album";
+import { useServiceQuery } from "../../app/hooks";
 import { getEffectivePrice } from "../../app/domain/album";
 import { currency } from "../../app/lib/format";
 import { useAdminRecords } from "../../app/hooks/useAdminRecords";
@@ -14,6 +15,10 @@ import { createRecordService } from "../../app/services/recordService";
 import { SaleTicket } from "./sales/SaleTicket";
 import { subtotalCents, type TicketLine } from "./sales/ticket";
 import type { EditReturn } from "./AdminPage";
+import { DeleteOwnerRecordsDialog } from "./DeleteOwnerRecordsDialog";
+import { ScanButton } from "../../components/BarcodeScanner";
+import { ScanToSell } from "./ScanToSell";
+import { StaleRecordsPanel } from "./StaleRecordsPanel";
 
 /* Pills show the grading code (NM, VG+…); the full name is the tooltip. */
 const CONDITION_LABELS: { [key: string]: string } = {
@@ -29,6 +34,8 @@ const CONDITION_LABELS: { [key: string]: string } = {
 
 type Props = {
   onEdit?: (record: AlbumRecord) => void;
+  /** Scanned a code no record has: open the add form with it. */
+  onAddNew?: (code: string) => void;
   /** Set right after the record editor closes: refresh, restore scroll, highlight. */
   editReturn?: EditReturn | null;
   onReturnHandled?: () => void;
@@ -36,10 +43,11 @@ type Props = {
 
 /* ── Component ── */
 
-export function ManageRecordsTab({ onEdit, editReturn, onReturnHandled }: Props) {
+export function ManageRecordsTab({ onEdit, onAddNew, editReturn, onReturnHandled }: Props) {
   const { token, hasPerm } = useAuth();
   const canEdit = hasPerm("apiApp.change_record");
   const canDelete = hasPerm("apiApp.delete_record");
+  const canDeleteOwnerRecords = hasPerm("apiApp.delete_owner_records");
   const { records, totalCount, hasNext, loading, error, loadPage, sell, loadForEdit, remove } =
     useAdminRecords({ token });
   // The sale ticket's owner picker / record updates ("Antes de vender").
@@ -50,6 +58,14 @@ export function ManageRecordsTab({ onEdit, editReturn, onReturnHandled }: Props)
   const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = searchParams.get("q") ?? "";
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  // ?owner=<id>: only that owner's records.
+  const urlOwner = searchParams.get("owner") ?? "";
+  const [view, setView] = useState<"records" | "stale">("records");
+  const fetchOwners = useCallback(() => recordService.getOwners(), [recordService]);
+  const { data: owners = [] } = useServiceQuery<Owner[]>([recordService], fetchOwners, { enabled: Boolean(token) });
+  const owner = owners.find((o) => String(o.id) === urlOwner);
+  const [deletingOwner, setDeletingOwner] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const [search, setSearch] = useState(urlQuery);
   // Back/Forward changed ?q=: mirror it in the box (render-time sync, no effect).
   const [syncedQuery, setSyncedQuery] = useState(urlQuery);
@@ -75,6 +91,17 @@ export function ManageRecordsTab({ onEdit, editReturn, onReturnHandled }: Props)
       ),
     [setSearchParams]
   );
+  const setOwner = (id: string) =>
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (id) next.set("owner", id);
+        else next.delete("owner");
+        next.delete("page");
+        return next;
+      },
+      { replace: true }
+    );
   const setPage = (update: (p: number) => number) => {
     setListParams(urlQuery, update(page));
     window.scrollTo({ top: 0 });
@@ -83,7 +110,7 @@ export function ManageRecordsTab({ onEdit, editReturn, onReturnHandled }: Props)
   /* ── Sale ticket: "Vender" adds a record; several records → one sale ── */
   const [ticket, setTicket] = useState<TicketLine[]>([]);
   const [ticketOpen, setTicketOpen] = useState(false);
-  const [toast, setToast] = useState<{ tone: "warning" | "error"; message: string } | null>(null);
+  const [toast, setToast] = useState<{ tone: "success" | "warning" | "error"; message: string } | null>(null);
 
   /* ── Permanent delete ── */
   const [deleteTarget, setDeleteTarget] = useState<AlbumRecord | null>(null);
@@ -169,15 +196,15 @@ export function ManageRecordsTab({ onEdit, editReturn, onReturnHandled }: Props)
 
   /* ── Load whenever the URL's search/page change (mount, paging, Back) ── */
   useEffect(() => {
-    void loadPage(urlQuery, page);
-  }, [loadPage, urlQuery, page]);
+    void loadPage(urlQuery, page, urlOwner);
+  }, [loadPage, urlQuery, page, urlOwner]);
 
   /* ── Back from the editor: refetch (edits may change the row), then put the
    *    admin where they were and flash the edited record ── */
   useEffect(() => {
     if (!editReturn) return;
     let cancelled = false;
-    void loadPage(urlQuery, page).then(() => {
+    void loadPage(urlQuery, page, urlOwner).then(() => {
       if (cancelled) return;
       onReturnHandled?.();
       setHighlightId(editReturn.recordId);
@@ -273,8 +300,33 @@ export function ManageRecordsTab({ onEdit, editReturn, onReturnHandled }: Props)
         {T.admin.manageRecords.subtitle}
       </p>
 
-      {/* ── Search ── */}
-      <div className="mt-4">
+      {/* ── Discos / Sin vender ── */}
+      {canEdit && (
+        <div className="mt-4 flex w-full gap-1 rounded-2xl border border-navy/10 bg-cream/60 p-1 sm:w-fit">
+          {([["records", "💿 Discos"], ["stale", "⏳ Sin vender"]] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={view === id}
+              onClick={() => {
+                setView(id);
+                // Discounts applied in Sin vender show up in the list.
+                if (id === "records" && view === "stale") void loadPage(urlQuery, page, urlOwner);
+              }}
+              className={`min-h-[44px] flex-1 rounded-xl px-4 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange/40 sm:flex-none ${
+                view === id ? "bg-orange text-charcoal shadow-sm" : "text-navy/80 hover:bg-white/60"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {view === "stale" && <StaleRecordsPanel recordService={recordService} />}
+
+      <div hidden={view === "stale"}>
+      {/* ── Search + owner ── */}
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
         <input
           type="text"
           value={search}
@@ -282,12 +334,36 @@ export function ManageRecordsTab({ onEdit, editReturn, onReturnHandled }: Props)
           placeholder={T.admin.manageRecords.searchPlaceholder}
           className="w-full rounded-xl border border-navy/15 bg-white px-4 py-3 text-sm text-navy outline-none transition focus:border-orange focus:ring-2 focus:ring-orange/30"
         />
+        {canEdit && <ScanButton onClick={() => setScanning(true)} />}
+        <select
+          aria-label="Filtrar por dueño"
+          value={urlOwner}
+          onChange={(e) => setOwner(e.target.value)}
+          className="min-h-[46px] rounded-xl border border-navy/15 bg-white px-3 text-sm font-semibold text-navy outline-none transition focus:border-orange focus:ring-2 focus:ring-orange/30 sm:w-56 sm:shrink-0"
+        >
+          <option value="">Todos los dueños</option>
+          {owners.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
       </div>
+      {owner && canDeleteOwnerRecords && (
+        <button
+          type="button"
+          onClick={() => setDeletingOwner(true)}
+          className="mt-2 min-h-[44px] rounded-pill border border-coral/40 px-4 text-xs font-semibold text-coral transition hover:bg-coral/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coral"
+        >
+          🗑️ Eliminar todos los discos de {owner.name}
+        </button>
+      )}
 
       {/* ── Sale in progress (ticket closed to add more records): floats at
-           the bottom on phones so "Continuar venta" is always under the thumb ── */}
+           the bottom on phones, above the navigation bar, so "Continuar venta"
+           is always under the thumb ── */}
       {!ticketOpen && ticket.length > 0 && (
-        <div className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 flex items-center justify-between gap-3 rounded-2xl border border-orange/40 bg-sand/95 px-4 py-2.5 shadow-panel backdrop-blur animate-toast-in md:static md:mt-3 md:rounded-xl md:bg-orange/10 md:shadow-none md:backdrop-blur-none">
+        <div className="fixed inset-x-3 bottom-[6.5rem] z-40 flex items-center justify-between gap-3 rounded-2xl border border-orange/40 bg-sand/95 px-4 py-2.5 shadow-panel backdrop-blur animate-toast-in md:static md:mt-3 md:rounded-xl md:bg-orange/10 md:shadow-none md:backdrop-blur-none">
           <span className="min-w-0 text-sm font-semibold text-navy">
             <span aria-hidden="true">🧾 </span>Venta en curso
             <span className="block text-xs font-normal text-navy/60 md:ml-1 md:inline">
@@ -310,7 +386,7 @@ export function ManageRecordsTab({ onEdit, editReturn, onReturnHandled }: Props)
           <Button
             tone="outline"
             className="ml-3 px-3 py-1 text-xs"
-            onClick={() => void loadPage(urlQuery, page)}
+            onClick={() => void loadPage(urlQuery, page, urlOwner)}
           >
             {T.shared.retry}
           </Button>
@@ -654,6 +730,38 @@ export function ManageRecordsTab({ onEdit, editReturn, onReturnHandled }: Props)
             </Button>
           </div>
         </>
+      )}
+
+      </div>
+
+      {scanning && (
+        <ScanToSell
+          recordService={recordService}
+          onClose={() => setScanning(false)}
+          onSell={(record) => {
+            setScanning(false);
+            addToTicket(record);
+          }}
+          onAddNew={hasPerm("apiApp.add_record") ? onAddNew : undefined}
+        />
+      )}
+
+      {deletingOwner && owner && (
+        <DeleteOwnerRecordsDialog
+          owner={owner}
+          recordService={recordService}
+          onClose={() => setDeletingOwner(false)}
+          onDeleted={({ deleted, shared }) => {
+            setDeletingOwner(false);
+            setToast({
+              tone: "success",
+              message: `${owner.name}: ${deleted} eliminados${shared ? ` y ${shared} compartidos sin sus copias` : ""}.`
+            });
+            // A sale in progress may hold records that no longer exist.
+            resetTicket();
+            setOwner("");
+          }}
+        />
       )}
 
       {/* ── Sale ticket: one or more records, one sale ── */}

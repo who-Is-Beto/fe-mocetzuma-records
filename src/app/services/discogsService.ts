@@ -7,6 +7,11 @@ export type DiscogsSearchResult = {
   title: string;
   artist: string;
   year: number | null;
+  country: string;
+  /** EAN/UPC digits, "" when Discogs has none. */
+  barcode: string;
+  label: string;
+  catno: string;
   cover_image: string;
   genre: string;
   style: string;
@@ -20,9 +25,11 @@ export type DiscogsSearchResult = {
 export type DiscogsReleaseDetail = {
   discogs_id?: number;
   title?: string;
+  /** As printed: may have spaces or dashes. */
+  barcode?: string;
   description?: string;
   images?: string[];
-  tracklist?: unknown[];
+  tracklist?: string[];
   year?: number | null;
   genres?: string[];
   styles?: string[];
@@ -49,6 +56,7 @@ const withBase = (baseUrl: string, path: string) =>
  */
 export function createDiscogsService(config: DiscogsServiceConfig = {}): {
   search(query: string, perPage?: number): Promise<{ results: DiscogsSearchResult[] }>;
+  searchBarcode(code: string): Promise<{ results: DiscogsSearchResult[] }>;
   releaseDetail(discogsId: number): Promise<DiscogsReleaseDetail>;
 } {
   const baseUrl = config.baseUrl ?? API_BASE_URL;
@@ -63,6 +71,12 @@ export function createDiscogsService(config: DiscogsServiceConfig = {}): {
           query: { q: query, per_page: perPage }
         }
       );
+    },
+    async searchBarcode(code) {
+      return http<{ results: DiscogsSearchResult[] }>(withBase(baseUrl, "/discogs/search"), {
+        token: getToken?.() ?? undefined,
+        query: { barcode: code, per_page: 25 }
+      });
     },
     async releaseDetail(discogsId) {
       return http<DiscogsReleaseDetail>(

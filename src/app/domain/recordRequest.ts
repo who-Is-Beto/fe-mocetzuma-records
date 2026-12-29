@@ -1,3 +1,5 @@
+import type { Record as AlbumRecord } from "./album";
+
 /**
  * "Encargar un disco": a visitor asks the store to find a record. Mirrors
  * apiApp/views/record_requests.py — nothing is stored, it's emailed to the store.
@@ -32,6 +34,8 @@ export type DiscogsAlbum = {
 
 export interface RecordRequestRepository {
   send(request: RecordRequest): Promise<void>;
+  /** Records for sale right now that match, so nobody asks for one we have. */
+  available(artist: string, title: string, signal?: AbortSignal): Promise<AlbumRecord[]>;
   searchDiscogs(query: string, signal?: AbortSignal): Promise<DiscogsAlbum[]>;
   /** Formats the album was actually released in ("LP", "CD", "Casete"…). */
   discogsFormats(album: Pick<DiscogsAlbum, "kind" | "id">): Promise<string[]>;

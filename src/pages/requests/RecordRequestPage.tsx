@@ -11,6 +11,8 @@ import { HttpError } from "../../app/lib/httpClient";
 import { createRecordService } from "../../app/services/recordService";
 import { createRecordRequestService } from "../../app/services/recordRequestService";
 import type { DiscogsAlbum, RecordRequest } from "../../app/domain/recordRequest";
+import type { Record as AlbumRecord } from "../../app/domain/album";
+import { AvailableNow } from "./AvailableNow";
 import { DiscogsPicker } from "./DiscogsPicker";
 
 const ANY_FORMAT = "Cualquiera";
@@ -120,6 +122,28 @@ export function RecordRequestPage() {
 
   const recordService = useMemo(() => createRecordService({ getToken: () => token }), [token]);
   const requestService = useMemo(() => createRecordRequestService(), []);
+
+  // Is it already for sale? Asked while they type; the answer is tied to what was asked.
+  const [found, setFound] = useState<{ key: string; records: AlbumRecord[] }>({ key: "", records: [] });
+  const askedArtist = fields.artist.trim();
+  const askedTitle = fields.title.trim();
+  const askedKey = `${askedArtist}|${askedTitle}`;
+  useEffect(() => {
+    if (!askedArtist || askedTitle.length < 2) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      requestService
+        .available(askedArtist, askedTitle, controller.signal)
+        .then((records) => setFound({ key: `${askedArtist}|${askedTitle}`, records }))
+        // Only a shortcut: if it fails, the order form works as always.
+        .catch(() => {});
+    }, 400);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [requestService, askedArtist, askedTitle]);
+  const available = found.key === askedKey ? found.records : [];
 
   // The store's real formats (Administración → Formatos).
   useEffect(() => {
@@ -344,6 +368,8 @@ export function RecordRequestPage() {
                 </Field>
               </div>
 
+              {available.length > 0 && <AvailableNow records={available} />}
+
               <div
                 id={id("format")}
                 role="radiogroup"
@@ -496,13 +522,13 @@ export function RecordRequestPage() {
               )}
               <Button
                 type="submit"
-                tone="orange"
+                tone={available.length > 0 ? "outline" : "orange"}
                 loading={sending}
                 disabled={!canSend}
                 aria-describedby={canSend ? undefined : id("missing")}
                 className="min-h-[52px] w-full px-7 sm:w-auto"
               >
-                {sending ? "Enviando…" : "Enviar encargo"}
+                {sending ? "Enviando…" : available.length > 0 ? "Encargar de todos modos" : "Enviar encargo"}
               </Button>
             </div>
           </form>

@@ -299,7 +299,7 @@ export function ManageOrdersTab() {
                               key={item.id}
                               className="truncate text-xs text-navy/80"
                             >
-                              {item.quantity}× {item.record?.title ?? "(disco eliminado)"}
+                              {item.quantity}× {item.record?.title ?? (item.title || "(disco eliminado)")}
                             </li>
                           ))
                         )}

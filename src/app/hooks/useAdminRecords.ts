@@ -26,7 +26,7 @@ export function useAdminRecords({ token }: Options): {
   loading: boolean;
   error: string | null;
   /** Load a page or search results. Returns false when the request failed. */
-  loadPage(query: string, pageNum: number): Promise<boolean>;
+  loadPage(query: string, pageNum: number, owner?: string): Promise<boolean>;
   /** Register one sale with every ticket line; throws on failure (e.g. no stock). */
   sell(lines: SellLine[], payment: SellPayment): Promise<SaleResult>;
   /** Full record for the edit form: list rows lack description, weight, etc. */
@@ -51,7 +51,7 @@ export function useAdminRecords({ token }: Options): {
   const loadSeqRef = useRef(0);
 
   const loadPage = useCallback(
-    async (query: string, pageNum: number): Promise<boolean> => {
+    async (query: string, pageNum: number, owner?: string): Promise<boolean> => {
       if (!token) return false;
       const seq = ++loadSeqRef.current;
       setLoading(true);
@@ -61,8 +61,8 @@ export function useAdminRecords({ token }: Options): {
         // (count/next/previous/results); search pages through matches too.
         // Every copy in its own row: each condition is sold and edited apart.
         const data: RecordPage = query.trim()
-          ? await recordService.search({ query: query.trim(), page: pageNum, all_copies: true })
-          : await recordService.list({ page: pageNum, all_copies: true });
+          ? await recordService.search({ query: query.trim(), page: pageNum, all_copies: true, owner })
+          : await recordService.list({ page: pageNum, all_copies: true, owner });
         if (seq !== loadSeqRef.current) return false; // stale response
         setRecords(data.results ?? []);
         setTotalCount(data.count ?? 0);

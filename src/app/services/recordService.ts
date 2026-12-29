@@ -4,16 +4,20 @@ import type {
   ArtistDeleteResult,
   ArtistReassign,
   ArtistUsage,
+  BarcodeResult,
   CatalogTermInput,
   Category,
   CategoryDeleteResult,
   Genere,
   Owner,
+  OwnerRecordsSummary,
   Record,
   RecordInput,
+  RecordFacets,
   RecordFilters,
   RecordPage,
-  RecordRepository
+  RecordRepository,
+  StaleRecord
 } from "../domain/album";
 import { http } from "../lib/httpClient";
 
@@ -140,6 +144,53 @@ async getCategories() {
     async getOwners() {
       return http<Owner[]>(withBase(baseUrl, "/owners"), {
         token: getToken?.() ?? undefined
+      });
+    },
+    async findByBarcode(code) {
+      return http<BarcodeResult>(withBase(baseUrl, "/records/by-barcode"), {
+        token: getToken?.() ?? undefined,
+        query: { code }
+      });
+    },
+    async uploadPhoto(file) {
+      const body = new FormData();
+      body.append("image", file);
+      const { url } = await http<{ url: string }>(withBase(baseUrl, "/records/photos"), {
+        method: "POST",
+        token: getToken?.() ?? undefined,
+        body
+      });
+      return url;
+    },
+    async getFacets({ query: q, ...params }) {
+      return http<RecordFacets>(withBase(baseUrl, "/records/facets"), {
+        token: getToken?.() ?? undefined,
+        query: { ...(q ? { query: q } : {}), ...filterQuery(params) }
+      });
+    },
+    async previewOwnerDelete(owner) {
+      return http<OwnerRecordsSummary>(withBase(baseUrl, `/owners/${owner}/records`), {
+        token: getToken?.() ?? undefined
+      });
+    },
+    async deleteOwnerRecords(owner) {
+      return http<OwnerRecordsSummary>(withBase(baseUrl, `/owners/${owner}/records`), {
+        method: "DELETE",
+        token: getToken?.() ?? undefined
+      });
+    },
+    async getStale(days) {
+      const data = await http<{ results: StaleRecord[] }>(withBase(baseUrl, "/records/stale"), {
+        token: getToken?.() ?? undefined,
+        query: { days }
+      });
+      return data.results;
+    },
+    async discountRecords(ids, percent) {
+      return http<{ updated: number }>(withBase(baseUrl, "/records/stale/discount"), {
+        method: "POST",
+        token: getToken?.() ?? undefined,
+        body: { ids, percent }
       });
     },
     async createOwner(input: { name: string; email: string }) {

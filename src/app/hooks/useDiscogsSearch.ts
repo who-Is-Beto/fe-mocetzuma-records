@@ -16,7 +16,8 @@ type Options = {
  */
 export function useDiscogsSearch({ token }: Options): {
   searching: boolean;
-  search(query: string): Promise<DiscogsSearchResult[]>;
+  /** `barcode`: the query is a scanned code. */
+  search(query: string, barcode?: boolean): Promise<DiscogsSearchResult[]>;
   getReleaseDetail(discogsId: number): Promise<DiscogsReleaseDetail | null>;
 } {
   const discogsService = useMemo(
@@ -26,11 +27,11 @@ export function useDiscogsSearch({ token }: Options): {
   const [searching, setSearching] = useState(false);
 
   const search = useCallback(
-    async (query: string): Promise<DiscogsSearchResult[]> => {
+    async (query: string, barcode = false): Promise<DiscogsSearchResult[]> => {
       if (!query.trim() || !token) return [];
       setSearching(true);
       try {
-        const data = await discogsService.search(query.trim(), 25);
+        const data = barcode ? await discogsService.searchBarcode(query.trim()) : await discogsService.search(query.trim(), 25);
         return data.results ?? [];
       } catch {
         return [];

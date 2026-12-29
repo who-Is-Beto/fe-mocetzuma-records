@@ -9,7 +9,7 @@ import { useSyncExternalStore } from "react";
  *   - this consent record
  *
  * Only after "Aceptar" (none of it is written or loaded after "Rechazar"):
- *   - preferences and caches: catalog page size, last maintenance status,
+ *   - preferences and caches: catalog page size, last maintenance status, presales seen,
  *     record-detail cache (sessionStorage)
  *   - Cloudflare Web Analytics (loaded by the app, see loadAnalytics)
  *   - images on third-party hosts we don't proxy (lib/image.ts): after
@@ -24,7 +24,7 @@ const CHANGE_EVENT = "moctezuma-consent-change";
 const CONSENT_VERSION = 1;
 
 /** Non-essential keys, removed the moment someone rejects. */
-const OPTIONAL_LOCAL_KEYS = ["moctezuma-catalog-page-size", "moctezuma-maintenance-active"];
+const OPTIONAL_LOCAL_KEYS = ["moctezuma-catalog-page-size", "moctezuma-maintenance-active", "moctezuma-presales-seen"];
 const OPTIONAL_SESSION_PREFIXES = ["record-detail:"];
 
 export function getConsent(): ConsentChoice | null {

@@ -35,6 +35,10 @@ const ManageSalesTab = lazy(() =>
   import("./ManageSalesTab").then((m) => ({ default: m.ManageSalesTab }))
 );
 
+const ManageWishlistsTab = lazy(() =>
+  import("./ManageWishlistsTab").then((m) => ({ default: m.ManageWishlistsTab }))
+);
+
 /* ── Tabs ──
  * `perm`: a non-ADMIN sees the tab when their custom role grants it (Roles tab).
  * No `perm` → ADMIN only. The backend enforces the same permissions. */
@@ -46,6 +50,7 @@ const TABS = [
   { id: "manage-orders" as const, label: T.admin.tabs.manageOrders, icon: "📦", perm: "apiApp.tab_manage_orders" },
   { id: "presales" as const, label: T.admin.tabs.presales, icon: "📀", perm: "apiApp.tab_presales" },
   { id: "sales" as const, label: T.admin.tabs.sales, icon: "🧾", perm: "apiApp.tab_sales" },
+  { id: "wishlists" as const, label: T.admin.tabs.wishlists, icon: "💛", perm: "apiApp.tab_wishlists" },
   { id: "manage-users" as const, label: T.admin.tabs.manageUsers, icon: "👥", perm: "apiApp.tab_manage_users" },
   { id: "manage-roles" as const, label: T.admin.tabs.manageRoles, icon: "🔐" },
 ];
@@ -180,9 +185,9 @@ export function AdminPage() {
       {/* ── Maintenance window (ADMIN, or a role with the maintenance section) ── */}
       {hasPerm("apiApp.view_siteconfig") && <MaintenanceCard />}
 
-      {/* ── Tab bar (scrolls horizontally on mobile; a role may grant only the maintenance card) ── */}
+      {/* ── Tab bar (scrolls horizontally on mobile, wraps from sm so no tab hides; a role may grant only the maintenance card) ── */}
       {visibleTabs.length > 0 && (
-        <div className="mt-6 sm:mt-8 flex gap-1 justify-between overflow-x-auto rounded-2xl border border-navy/10 bg-cream/60 p-1.5 backdrop-blur lg:mx-auto lg:w-[calc(70%+2rem)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="mt-6 sm:mt-8 flex gap-1 overflow-x-auto rounded-2xl border border-navy/10 bg-cream/60 p-1.5 backdrop-blur sm:flex-wrap sm:justify-center [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {visibleTabs.map((tab) => (
             <button
               key={tab.id}
@@ -221,13 +226,14 @@ export function AdminPage() {
               onEditDone={handleEditDone}
             />
           )}
-          {!editing && currentTab === "add-record" && <AddRecordPage />}
+          {!editing && currentTab === "add-record" && <AddRecordPage initialBarcode={searchParams.get("barcode") ?? ""} />}
           {currentTab === "manage-records" && (
             // Stays mounted (hidden) while editing so the sale ticket, the
             // search box and the loaded page survive the round trip.
             <div hidden={editing}>
               <ManageRecordsTab
                 onEdit={handleEdit}
+                onAddNew={(code) => setSearchParams({ tab: "add-record", barcode: code })}
                 editReturn={editing ? null : editReturn}
                 onReturnHandled={() => setEditReturn(null)}
               />
@@ -237,6 +243,7 @@ export function AdminPage() {
           {!editing && currentTab === "manage-orders" && <ManageOrdersTab />}
           {!editing && currentTab === "presales" && <ManagePresalesTab />}
           {!editing && currentTab === "sales" && <ManageSalesTab />}
+          {!editing && currentTab === "wishlists" && <ManageWishlistsTab />}
           {!editing && currentTab === "manage-users" && <ManageUsersTab />}
           {!editing && currentTab === "manage-roles" && <ManageRolesTab />}
         </Suspense>

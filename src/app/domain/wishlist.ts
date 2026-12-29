@@ -18,7 +18,15 @@ export type Wishlist = {
   items: WishlistItem[];
 };
 
+/** GET /wishlist/all/ (admin): every saved record, most wanted first, and each customer's list. */
+export type AdminWishlists = {
+  records: Record[];
+  people: { id: number; name: string; email: string; items: { record: number; added_at: string }[] }[];
+};
+
 export interface WishlistRepository {
+  /** Admin: everyone's lists. */
+  all(): Promise<AdminWishlists>;
   get(): Promise<Wishlist>;
   /** Just the saved record ids (every card's heart state). */
   ids(): Promise<number[]>;

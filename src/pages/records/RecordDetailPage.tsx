@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Button } from "../../components/Button";
 import { RecordDetailSkeleton } from "../../components/Skeleton";
@@ -12,9 +12,12 @@ import { useAuth } from "../../app/providers/AuthProvider";
 import { createCartService } from "../../app/services/cartService";
 import { useSeo } from "../../app/hooks/useSeo";
 import { Img } from "../../components/Img";
+import { ImageZoom } from "../../components/ImageZoom";
 import { HeartButton } from "../../components/HeartButton";
 import { currency } from "../../app/lib/format";
 import { getCartCode, persistCartCode } from "../../app/lib/cartStorage";
+import { flyToCart } from "../../app/lib/flyToCart";
+import { imageSrc } from "../../app/lib/image";
 import { ConditionPicker } from "./ConditionPicker";
 import { canUseOptionalStorage } from "../../app/lib/consent";
 import { RecordDescription } from "./RecordDescription";
@@ -32,6 +35,26 @@ const DETAIL_IMAGE_SIZES = "(min-width: 1024px) 600px, 100vw";
 function RecordImageCarousel({ images, title }: CarouselProps) {
   const [current, setCurrent] = useState(0);
   const [loaded, setLoaded] = useState<Record<number, boolean>>({});
+  const [zoomed, setZoomed] = useState(false);
+  // Under the arrows and dots: the whole photo opens the full-screen viewer.
+  const zoom = (
+    <>
+      <button
+        type="button"
+        onClick={() => setZoomed(true)}
+        aria-label={`Ampliar foto de ${title}`}
+        className="absolute inset-0 cursor-zoom-in focus-visible:outline focus-visible:outline-4 focus-visible:-outline-offset-4 focus-visible:outline-orange"
+      >
+        <span aria-hidden="true" className="absolute bottom-3 right-3 flex h-11 w-11 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" className="h-5 w-5">
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="M15.5 15.5 21 21M10.5 7.75v5.5M7.75 10.5h5.5" />
+          </svg>
+        </span>
+      </button>
+      {zoomed ? <ImageZoom images={images} title={title} index={current} onClose={() => setZoomed(false)} /> : null}
+    </>
+  );
 
   const prev = () =>
     setCurrent((i) => (i === 0 ? images.length - 1 : i - 1));
@@ -41,14 +64,17 @@ function RecordImageCarousel({ images, title }: CarouselProps) {
   // The cover is the page's LCP element: load it eagerly, at high priority.
   if (images.length === 1) {
     return (
-      <Img
-        src={images[0]}
-        alt={title}
-        width={640}
-        sizes={DETAIL_IMAGE_SIZES}
-        priority
-        className="h-full w-full object-contain"
-      />
+      <>
+        <Img
+          src={images[0]}
+          alt={title}
+          width={640}
+          sizes={DETAIL_IMAGE_SIZES}
+          priority
+          className="h-full w-full object-contain"
+        />
+        {zoom}
+      </>
     );
   }
 
@@ -86,6 +112,7 @@ function RecordImageCarousel({ images, title }: CarouselProps) {
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-navy/20 border-t-orange" />
         </div>
       )}
+      {zoom}
       {/* Nav arrows */}
       <button
         type="button"
@@ -131,6 +158,9 @@ export function RecordDetailPage() {
   // ?copia=<id>: the condition picked among the record's copies (shareable link).
   const [searchParams, setSearchParams] = useSearchParams();
   const copyParam = searchParams.get("copia");
+  // Opened from a card: show what it knew right away.
+  const cardRecord = (location.state as { record?: MusicRecord } | null)?.record;
+  const coverRef = useRef<HTMLDivElement>(null);
   const { token, isAuthenticated, emailVerified } = useAuth();
   const [cartStatus, setCartStatus] = useState<
     "idle" | "adding" | "added" | "error"
@@ -208,10 +238,10 @@ export function RecordDetailPage() {
     }
   }, [cacheKey, recordService, slug]);
 
-  const { data: fetched, isLoading, isError, error } = useServiceQuery<MusicRecord | null>(
+  const { data: fetched, isLoading, error } = useServiceQuery<MusicRecord | null>(
     [recordService, slug],
     fetchRecord,
-    { initialData: cachedRecord ?? undefined, enabled: Boolean(slug) }
+    { initialData: cachedRecord ?? cardRecord, enabled: Boolean(slug) }
   );
 
   /* ── Copies in other conditions: the picked one drives price, stock, photos and the cart ── */
@@ -254,7 +284,7 @@ export function RecordDetailPage() {
   useSeo({
     title: data?.title ?? null,
     description: data
-      ? `${data.title} de ${data.artist.name} — vinilo ${
+      ? `${data.title}${data.artist ? ` de ${data.artist.name} — vinilo` : ""} ${
           copies.length > 1
             ? `en ${copies.length} condiciones`
             : data.condition
@@ -268,11 +298,11 @@ export function RecordDetailPage() {
       ? {
           "@context": "https://schema.org",
           "@type": "Product",
-          name: `${data.title} — ${data.artist.name}`,
+          name: data.artist ? `${data.title} — ${data.artist.name}` : data.title,
           image: [data.cover_image_url, ...(data.images ?? [])].filter(Boolean),
           description: data.description || undefined,
           category: data.category?.name,
-          brand: { "@type": "Brand", name: data.artist.name },
+          brand: data.artist ? { "@type": "Brand", name: data.artist.name } : undefined,
           offers: {
             "@type": "Offer",
             url: window.location.href.split("?")[0],
@@ -310,13 +340,14 @@ export function RecordDetailPage() {
 
   if (!slug) return recordGone;
 
-  if (isLoading) {
+  if (isLoading && !data) {
     return (
       <RecordDetailSkeleton />
     );
   }
 
-  if (isError || !data) {
+  // A refresh that failed keeps what's on screen, unless the record is gone.
+  if (!data || (error instanceof HttpError && error.status === 404)) {
     if (error instanceof HttpError && error.status === 404) return recordGone;
     return (
       <StatusPanel
@@ -368,6 +399,7 @@ export function RecordDetailPage() {
       );
       persistCartCode(response.cart_code);
       setCartStatus("added");
+      flyToCart(coverRef.current, data.cover_image_url && imageSrc(data.cover_image_url));
       setToast({ message: "Agregado al carrito", tone: "success" });
       setTimeout(() => setToast(null), 5000);
       setTimeout(() => setCartStatus("idle"), 5000);
@@ -425,7 +457,11 @@ export function RecordDetailPage() {
     <>
     <section className="grid gap-4 rounded-[28px] border border-navy/10 bg-cream/80 p-4 shadow-panel backdrop-blur sm:p-5 lg:grid-cols-[1.05fr,0.95fr] lg:gap-5 lg:p-6">
       <div className="space-y-4">
-        <div className="relative aspect-square overflow-hidden rounded-[24px] border border-navy/10 bg-gradient-to-br from-denim/10 via-cream to-sand/80 shadow-inner">
+        <div
+          ref={coverRef}
+          style={{ viewTransitionName: "record-cover" }}
+          className="relative aspect-square overflow-hidden rounded-[24px] border border-navy/10 bg-gradient-to-br from-denim/10 via-cream to-sand/80 shadow-inner"
+        >
           {(() => {
             const images: string[] = data.images?.length
               ? data.images
@@ -528,7 +564,7 @@ export function RecordDetailPage() {
       <div className="space-y-4">
         <div className="rounded-2xl border border-navy/10 bg-white/90 p-4 shadow-card sm:p-5">
           <p className="text-xs uppercase tracking-[0.18em] text-orange">
-            Disco
+            {data.artist ? "Disco" : data.category?.name ?? "Producto"}
           </p>
           <h1 className="mt-2 font-display text-2xl text-denim sm:text-3xl">
             {data.title}

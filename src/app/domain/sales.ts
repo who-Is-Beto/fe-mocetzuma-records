@@ -5,6 +5,7 @@
  */
 
 import type { Owner } from "./album";
+import type { OrderStatus } from "./orders";
 
 export type PaymentMethod = "cash" | "card" | "transfer";
 
@@ -124,11 +125,26 @@ export type PresaleSale = {
   items: (Omit<SaleItem, "id" | "record" | "commission_amount" | "email_sent"> & { id: string })[];
 };
 
+/** An online order in Registro, for reference: it's updated in Pedidos. */
+export type OnlineSale = Omit<PresaleSale, "code" | "paid_at" | "buyer" | "method_label" | "items"> & {
+  id: number;
+  created_at: string;
+  status: OrderStatus;
+  /** Paid and not canceled: part of the totals. */
+  counted: boolean;
+  user_email: string;
+  shipped_to: string;
+  shipping: string;
+  items: (Omit<PresaleSale["items"][number], "id"> & { id: number })[];
+};
+
 export type SalesReport = {
   /** Tickets newest first, each with all its items. */
   results: Sale[];
   /** Paid presales in the same range (counted in totals). */
   presales: PresaleSale[];
+  /** Every online order in the range, whatever its status. */
+  orders: OnlineSale[];
   /** Over the filtered lines (only the owner's lines when filtering by owner). */
   totals: {
     subtotal: string;
@@ -160,6 +176,10 @@ export type MetricsBucket = {
 /** "stripe" = online orders; "unknown" = point-of-sale sales without a method. */
 export type MetricsPaymentMethod = PaymentMethod | "stripe" | "unknown";
 
+export type SellTime = { title: string; artist: string; days: number };
+
+export type StockTotals = { records: number; units: number; value: string };
+
 export type SalesMetrics = {
   /** `shipping`: charged on online orders, not part of gross. */
   summary: MetricsBucket & { shipping: string };
@@ -182,6 +202,20 @@ export type SalesMetrics = {
     units: number;
     gross: string;
   }[];
+  /** How long the records sold in the range had been for sale. */
+  time_to_sell: {
+    units: number;
+    /** Sold before listing dates were recorded; not in the other numbers. */
+    unknown_units: number;
+    average_days: number | null;
+    median_days: number | null;
+    buckets: { label: string; units: number }[];
+    fastest: SellTime[];
+    slowest: SellTime[];
+  };
+  formats: { name: string; units: number; gross: string; average_days: number | null }[];
+  /** The shelf today, whatever the date range. */
+  inventory: { in_stock: StockTotals; stale: StockTotals; stale_days: number };
   /** `owner` null = records without owner. `count` is always 0 here. */
   owners: (MetricsBucket & { owner: Pick<Owner, "id" | "name"> | null })[];
 };

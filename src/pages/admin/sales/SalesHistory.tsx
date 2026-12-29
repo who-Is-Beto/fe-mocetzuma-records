@@ -3,7 +3,8 @@ import { Button } from "../../../components/Button";
 import { extractErrorMessage } from "../../../app/lib/httpClient";
 import { useServiceQuery } from "../../../app/hooks/useServiceQuery";
 import type { createSalesService } from "../../../app/services/salesService";
-import { PAYMENT_METHOD_LABELS, salePlace, type PresaleSale, type Sale } from "../../../app/domain/sales";
+import { PAYMENT_METHOD_LABELS, salePlace, type OnlineSale, type PresaleSale, type Sale } from "../../../app/domain/sales";
+import { DELIVERY_LABELS, ORDER_STATUSES, type OrderStatus } from "../../../app/domain/orders";
 import { currency, formatStoreDateTime } from "../../../app/lib/format";
 import { Img } from "../../../components/Img";
 
@@ -38,10 +39,13 @@ export function SalesHistory({ salesService, dateFrom, dateTo, ownerId }: Props)
 
   const sales = report.data?.results ?? [];
   const presales = report.data?.presales ?? [];
-  // One list, newest first: point-of-sale tickets and paid presales.
+  const orders = report.data?.orders ?? [];
+  const salesCount = sales.length + presales.length + orders.filter((o) => o.counted).length;
+  // One list, newest first: point-of-sale tickets, paid presales and online orders.
   const entries = [
-    ...sales.map((sale) => ({ at: sale.created_at, sale, presale: null })),
-    ...presales.map((presale) => ({ at: presale.paid_at, sale: null, presale }))
+    ...sales.map((sale) => ({ at: sale.created_at, sale, presale: null, order: null })),
+    ...presales.map((presale) => ({ at: presale.paid_at, sale: null, presale, order: null })),
+    ...orders.map((order) => ({ at: order.created_at, sale: null, presale: null, order }))
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)); // offsets differ (UTC vs store time): compare instants
   const totals = report.data?.totals;
   const error = report.isError
@@ -85,7 +89,7 @@ export function SalesHistory({ salesService, dateFrom, dateTo, ownerId }: Props)
           {/* ── Totals ── */}
           <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
             {[
-              { label: "Ventas", value: String(entries.length) },
+              { label: "Ventas", value: String(salesCount) },
               { label: `Subtotal${ownerSuffix}`, value: currency(totals.subtotal) },
               { label: `Comisiones${ownerSuffix}`, value: currency(totals.commission) },
               { label: `Total neto${ownerSuffix}`, value: currency(totals.net), strong: true },
@@ -123,12 +127,14 @@ export function SalesHistory({ salesService, dateFrom, dateTo, ownerId }: Props)
 
           {/* ── Tickets ── */}
           <ul className="mt-4 space-y-3">
-            {entries.map(({ sale, presale }) =>
-              presale ? (
+            {entries.map(({ sale, presale, order }) =>
+              order ? (
+                <OrderCard key={`order-${order.id}`} order={order} ownerId={ownerId} />
+              ) : presale ? (
                 <PresaleCard key={presale.code} presale={presale} ownerId={ownerId} />
               ) : sale ? (
               <li
-                key={sale.id}
+                key={`sale-${sale.id}`}
                 className="rounded-2xl border border-navy/10 bg-cream/80 p-4 shadow-card backdrop-blur sm:p-5"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -200,7 +206,7 @@ type Line = Pick<Sale["items"][number], "title" | "artist" | "cover_image_url" |
 };
 
 /** One sold line: cover, title, owner, money and its profit. */
-function LineRow({ item, dimmed }: { item: Line; dimmed: boolean }) {
+function LineRow({ item, dimmed, sold = true }: { item: Line; dimmed: boolean; /** False: a pending or canceled order, no profit to show. */ sold?: boolean }) {
   return (
     <li className={`flex items-center gap-3 px-3 py-2.5 ${dimmed ? "opacity-40" : ""}`}>
       {item.cover_image_url ? (
@@ -227,7 +233,7 @@ function LineRow({ item, dimmed }: { item: Line; dimmed: boolean }) {
           {item.quantity} × {currency(item.price)}
         </p>
         {/* Line profit; "sin costo" says it's the full net because no cost was saved */}
-        {Number(item.cost_price) > 0 ? (
+        {!sold ? null : Number(item.cost_price) > 0 ? (
           <p
             className={`text-xs font-semibold ${Number(item.profit) < 0 ? "text-coral" : "text-green-800"}`}
             title={`Costo: ${item.quantity} × ${currency(item.cost_price)}`}
@@ -244,7 +250,6 @@ function LineRow({ item, dimmed }: { item: Line; dimmed: boolean }) {
 
 /** A paid presale order: counted on the day it got fully paid. */
 function PresaleCard({ presale, ownerId }: { presale: PresaleSale; ownerId: string }) {
-  const loss = Number(presale.profit) < 0;
   return (
     <li className="rounded-2xl border border-navy/10 bg-cream/80 p-4 shadow-card backdrop-blur sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -264,30 +269,87 @@ function PresaleCard({ presale, ownerId }: { presale: PresaleSale; ownerId: stri
           <LineRow key={item.id} item={item} dimmed={Boolean(ownerId) && String(item.owner?.id ?? "") !== ownerId} />
         ))}
       </ul>
-      <dl className="mt-3 flex flex-wrap justify-end gap-x-6 gap-y-1 text-sm">
+      <SaleTotals row={presale} />
+    </li>
+  );
+}
+
+/** Money of a presale or online order (its commission is an estimate). */
+function SaleTotals({ row }: { row: PresaleSale | OnlineSale }) {
+  const loss = Number(row.profit) < 0;
+  return (
+    <dl className="mt-3 flex flex-wrap justify-end gap-x-6 gap-y-1 text-sm">
+      <div className="flex gap-2">
+        <dt className="text-navy/60">Subtotal</dt>
+        <dd className="text-navy">{currency(row.subtotal)}</dd>
+      </div>
+      {Number(row.commission) > 0 && (
         <div className="flex gap-2">
-          <dt className="text-navy/60">Subtotal</dt>
-          <dd className="text-navy">{currency(presale.subtotal)}</dd>
+          <dt className="text-navy/60">Comisión (tarjeta / Stripe)</dt>
+          <dd className="text-coral">−{currency(row.commission)}</dd>
         </div>
-        {Number(presale.commission) > 0 && (
-          <div className="flex gap-2">
-            <dt className="text-navy/60">Comisión (tarjeta / Stripe)</dt>
-            <dd className="text-coral">−{currency(presale.commission)}</dd>
-          </div>
-        )}
-        <div className="flex gap-2 font-semibold">
-          <dt className="text-navy">Total final</dt>
-          <dd className="text-denim">{currency(presale.final_sale_price)}</dd>
+      )}
+      <div className="flex gap-2 font-semibold">
+        <dt className="text-navy">Total final</dt>
+        <dd className="text-denim">{currency(row.final_sale_price)}</dd>
+      </div>
+      <div className="flex gap-2">
+        <dt className="text-navy/60">Costo</dt>
+        <dd className="text-navy">−{currency(row.cost)}</dd>
+      </div>
+      <div className="flex gap-2 font-semibold">
+        <dt className="text-navy">{loss ? "Pérdida" : "Ganancia"}</dt>
+        <dd className={loss ? "text-coral" : "text-green-800"}>{currency(row.profit)}</dd>
+      </div>
+    </dl>
+  );
+}
+
+const STATUS_BADGE: { [status in OrderStatus]: string } = {
+  pending: "bg-navy/5 text-navy/60",
+  paid: "bg-green-100 text-green-700",
+  shipped: "bg-denim/10 text-denim",
+  delivered: "bg-sun/50 text-navy",
+  canceled: "bg-coral/15 text-coral"
+};
+
+/** An online order, for reference only: its status and guide are updated in Pedidos. */
+function OrderCard({ order, ownerId }: { order: OnlineSale; ownerId: string }) {
+  return (
+    <li className={`rounded-2xl border border-navy/10 bg-cream/80 p-4 shadow-card backdrop-blur sm:p-5 ${order.counted ? "" : "opacity-70"}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs uppercase tracking-[0.16em] text-orange">Pedido #{order.id}</p>
+          <p className="mt-0.5 text-sm text-navy/60 [overflow-wrap:anywhere]">
+            {formatStoreDateTime(order.created_at)} · {order.user_email}
+          </p>
         </div>
-        <div className="flex gap-2">
-          <dt className="text-navy/60">Costo</dt>
-          <dd className="text-navy">−{currency(presale.cost)}</dd>
+        <div className="flex flex-wrap justify-end gap-1.5">
+          <span className="rounded-full border border-navy/15 bg-white/70 px-2.5 py-0.5 text-[11px] font-semibold text-navy">
+            En línea · {DELIVERY_LABELS[order.shipped_to] ?? "Sin registrar"}
+          </span>
+          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${STATUS_BADGE[order.status]}`}>
+            {ORDER_STATUSES.find((s) => s.value === order.status)?.label ?? order.status}
+          </span>
         </div>
-        <div className="flex gap-2 font-semibold">
-          <dt className="text-navy">{loss ? "Pérdida" : "Ganancia"}</dt>
-          <dd className={loss ? "text-coral" : "text-green-800"}>{currency(presale.profit)}</dd>
-        </div>
-      </dl>
+      </div>
+      {order.items.length > 0 && (
+        <ul className="mt-3 divide-y divide-navy/5 rounded-xl border border-navy/10 bg-white/60">
+          {order.items.map((item) => (
+            <LineRow key={item.id} item={item} sold={order.counted} dimmed={Boolean(ownerId) && String(item.owner?.id ?? "") !== ownerId} />
+          ))}
+        </ul>
+      )}
+      {order.counted ? (
+        <>
+          <SaleTotals row={order} />
+          {Number(order.shipping) > 0 && (
+            <p className="mt-1 text-right text-xs text-navy/60">Más {currency(order.shipping)} de envío, que no cuenta como venta.</p>
+          )}
+        </>
+      ) : (
+        <p className="mt-3 text-right text-xs text-navy/60">No cuenta en los totales.</p>
+      )}
     </li>
   );
 }

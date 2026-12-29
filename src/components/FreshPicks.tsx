@@ -77,7 +77,7 @@ export function RecordTiles({ records }: { records: Record[] | null }) {
                   )}
                 </span>
                 <span className="mt-2 block truncate text-sm font-semibold text-navy group-hover:text-orange">{record.title}</span>
-                <span className="block truncate text-xs text-navy/65">{record.artist?.name ?? "Artista desconocido"}</span>
+                <span className="block truncate text-xs text-navy/65">{record.artist?.name ?? record.category?.name}</span>
                 <span className="mt-0.5 block text-sm font-bold tabular-nums text-navy">{currency(getEffectivePrice(record).effective)}</span>
               </Link>
             </li>

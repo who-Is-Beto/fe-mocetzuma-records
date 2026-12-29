@@ -333,7 +333,7 @@ export function OrdersPage() {
                                 {item.record.title}
                               </Link>
                             ) : (
-                              <p className="truncate font-display text-sm text-denim">{item.record?.title ?? "(disco eliminado)"}</p>
+                              <p className="truncate font-display text-sm text-denim">{item.record?.title ?? (item.title || "(disco eliminado)")}</p>
                             )}
                             <p className="truncate text-xs text-navy/75">{item.record?.artist?.name ?? ""}</p>
                           </div>

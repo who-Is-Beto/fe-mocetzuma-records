@@ -7,12 +7,13 @@ type Options = {
   enabled: boolean;
 };
 
-// Re-check every 10s while the gate is armed. This matters because the admin
+// Re-check every 30s while the gate is armed and the tab is visible (every open
+// tab polls, so this is steady load on the API). This matters because the admin
 // flips the window from the admin console while storefront tabs may already
 // be open: without polling, a tab keeps the stale "open" status and the
 // catalog just 503s under the hood. Polling is silent (no loader flash) —
 // only the first check after (re)arming shows the loader.
-const POLL_INTERVAL_MS = 10_000;
+const POLL_INTERVAL_MS = 30_000;
 
 // Last status seen in this browser. The gate only blocks first paint (loader)
 // when the window was open last time; otherwise the store renders right away
@@ -81,9 +82,17 @@ export function useMaintenanceStatus({
     checkRef.current = check;
 
     void check();
-    const id = window.setInterval(() => void check(), POLL_INTERVAL_MS);
+    const id = window.setInterval(() => {
+      if (!document.hidden) void check();
+    }, POLL_INTERVAL_MS);
+    // Back on a tab that skipped its checks: catch up right away.
+    const onVisible = () => {
+      if (!document.hidden) void check();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
       checkRef.current = null;
       window.clearInterval(id);
     };

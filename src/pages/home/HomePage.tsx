@@ -35,10 +35,8 @@ const safePage = async (fetch: () => Promise<RecordPage>): Promise<RecordPage> =
   }
 };
 
-const getArtistName = (artist?: string | { name?: string } | null) => {
-  if (!artist) return "Artista desconocido";
-  return typeof artist === "string" ? artist : artist.name ?? "Artista desconocido";
-};
+/** Artist, or the kind of product when it has none (turntables). */
+const byline = (record: RecordItem) => record.artist?.name ?? record.category?.name ?? "";
 
 /* Shared pieces of the design language on this page. */
 const eyebrow = "text-[11px] font-semibold uppercase tracking-[0.22em] text-orange";
@@ -220,7 +218,7 @@ function SleeveArt({ featured, loading }: { featured?: RecordItem; loading: bool
         <Img
           src={featured.cover_image_url}
           thumbs={featured.cover_thumbs}
-          alt={`${featured.title} — ${getArtistName(featured.artist)}`}
+          alt={`${featured.title} — ${byline(featured)}`}
           width={340}
           sizes="(min-width: 1024px) 340px, (min-width: 640px) 300px, 190px"
           className="h-full w-full object-cover"
@@ -237,8 +235,8 @@ function SleeveArt({ featured, loading }: { featured?: RecordItem; loading: bool
   );
 
   return (
-    <div className="relative mx-auto w-full max-w-[230px] pr-[24%] min-[480px]:max-w-[280px] sm:max-w-[340px] lg:max-w-[360px]">
-      {/* The disc: a touch smaller than the sleeve, slid ~1/3 out to the right. */}
+    <div className="relative mx-auto w-full max-w-[230px] min-[480px]:max-w-[280px] sm:max-w-[340px] lg:max-w-[360px]">
+      {/* The disc: a touch smaller than the sleeve (76% of this box), slid ~1/3 out to the right. */}
       <div key={`disc-${featured?.id ?? "none"}`} aria-hidden="true" className="vinyl-out absolute right-0 top-[4%] aspect-square w-[72%]">
         <Vinyl />
       </div>
@@ -247,7 +245,7 @@ function SleeveArt({ featured, loading }: { featured?: RecordItem; loading: bool
         <Link
           to={`/records/${featured.slug ?? featured.id}`}
           key={`sleeve-${featured.id}`}
-          className="sleeve-in group relative block focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-orange"
+          className="sleeve-in group relative block w-[76%] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-orange"
         >
           {sleeve}
           <span className="absolute -bottom-4 left-3 right-3 flex items-center gap-2 rounded-xl border border-navy/10 bg-white/95 px-3 py-2 shadow-card min-[480px]:left-4 min-[480px]:right-auto min-[480px]:max-w-[90%]">
@@ -258,7 +256,7 @@ function SleeveArt({ featured, loading }: { featured?: RecordItem; loading: bool
           </span>
         </Link>
       ) : (
-        <div className="relative">{sleeve}</div>
+        <div className="relative w-[76%]">{sleeve}</div>
       )}
     </div>
   );
@@ -361,7 +359,7 @@ function RecordTile({ record }: { record: RecordItem }) {
           <Img
             src={record.cover_image_url}
             thumbs={record.cover_thumbs}
-            alt={`${record.title} — ${getArtistName(record.artist)}`}
+            alt={`${record.title} — ${byline(record)}`}
             width={280}
             sizes="(min-width: 1024px) 260px, (min-width: 640px) 31vw, 46vw"
             className="h-full w-full object-cover transition duration-700 ease-out group-hover:scale-[1.04]"
@@ -383,7 +381,7 @@ function RecordTile({ record }: { record: RecordItem }) {
       </div>
       <div className="mt-3 px-0.5">
         <p className="truncate text-[11px] font-medium uppercase tracking-[0.14em] text-navy/75">
-          {getArtistName(record.artist)}
+          {byline(record)}
         </p>
         <h3 className="mt-1 line-clamp-2 font-display text-[13px] leading-snug text-denim transition group-hover:text-orange sm:text-sm">
           {record.title}

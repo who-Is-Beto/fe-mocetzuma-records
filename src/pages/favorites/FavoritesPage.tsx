@@ -141,7 +141,7 @@ export function FavoritesPage() {
         ) : null}
       </header>
 
-      <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <ul className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
         {shown.map((item, index) => {
           const stillSaved = isSaved(item.record.id);
           // Others who saved it too (the count, from when the list loaded, includes this user).

@@ -8,6 +8,7 @@ import { MobileSearch } from "./MobileSearch";
 import { Modal } from "./Modal";
 import { SearchBar } from "./SearchBar";
 import logo from "../assets/logo.webp";
+import { PresaleBell } from "./presales/PresaleBell";
 import { useAuth } from "../app/providers/AuthProvider";
 import { useWishlist } from "../app/providers/WishlistProvider";
 import { Img } from "./Img";
@@ -180,6 +181,7 @@ export function Navbar(): ReactNode {
         </div>
 
         <div className="flex items-center justify-end gap-2.5">
+          <PresaleBell variant="navbar" />
           {isAuthenticated ? (
             <NavLink
               to="/favoritos"
@@ -209,6 +211,7 @@ export function Navbar(): ReactNode {
 
           <NavLink
             to="/carrito"
+            data-cart-target
             aria-label="Carrito"
             className={({ isActive }) =>
               `group ${roundIconClass} bg-navy text-cream hover:bg-denim ${isActive ? "ring-2 ring-orange ring-offset-2 ring-offset-sand" : ""}`
@@ -311,6 +314,15 @@ export function Navbar(): ReactNode {
         inputRef={mobileSearchInputRef}
       />
 
+      {/* Phones: rides above the bottom bar and leaves with it while scrolling down. */}
+      <div
+        className={`fixed bottom-28 right-4 z-20 transition duration-300 ease-out lg:hidden ${
+          hideMobileNav ? "pointer-events-none translate-y-6 opacity-0" : ""
+        }`}
+      >
+        <PresaleBell variant="floating" />
+      </div>
+
       <nav
         aria-label="Navegación principal"
         className={`fixed inset-x-0 bottom-4 z-20 mx-auto w-[min(480px,calc(100%-28px))] transition-all duration-300 ease-out lg:hidden ${
@@ -340,7 +352,7 @@ export function Navbar(): ReactNode {
               <span className="max-w-full truncate">Buscar</span>
             </button>
 
-            <NavLink to="/carrito" onClick={scrollTop} className={({ isActive }) => bottomItemClass(isActive)}>
+            <NavLink to="/carrito" data-cart-target onClick={scrollTop} className={({ isActive }) => bottomItemClass(isActive)}>
               <span aria-hidden="true" className="text-xl">🛒</span>
               <span className="max-w-full truncate">Carrito</span>
             </NavLink>

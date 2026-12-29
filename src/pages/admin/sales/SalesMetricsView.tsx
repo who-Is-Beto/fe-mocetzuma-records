@@ -7,7 +7,9 @@ import {
   PAYMENT_METHOD_LABELS,
   SALE_CHANNEL_LABELS,
   type MetricsPaymentMethod,
-  type SaleChannel
+  type SaleChannel,
+  type SalesMetrics,
+  type SellTime
 } from "../../../app/domain/sales";
 import { currency } from "../../../app/lib/format";
 import { Img } from "../../../components/Img";
@@ -61,6 +63,125 @@ function ShareBar({ value, max, label }: { value: number; max: number; label: st
   );
 }
 
+const daysText = (n: number) => (n === 0 ? "el mismo día" : `${n} ${n === 1 ? "día" : "días"}`);
+const BUCKET_LABELS: { [label: string]: string } = {
+  "0-7": "Primera semana",
+  "8-30": "8 a 30 días",
+  "31-90": "31 a 90 días",
+  "90+": "Más de 90 días"
+};
+
+function Figure({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div>
+      <dt className="text-xs text-navy/70">{label}</dt>
+      <dd className="text-xl font-semibold tabular-nums text-denim">{value}</dd>
+      {hint && <dd className="text-xs text-navy/70">{hint}</dd>}
+    </div>
+  );
+}
+
+function SpeedList({ title, rows }: { title: string; rows: SellTime[] }) {
+  return (
+    <div className="min-w-0">
+      <h4 className="text-sm font-semibold text-navy">{title}</h4>
+      <ol className="mt-2 space-y-1.5 text-sm">
+        {rows.map((row, i) => (
+          <li key={i} className="flex justify-between gap-3">
+            <span className="min-w-0 truncate text-navy">
+              {row.title}
+              {row.artist && <span className="text-navy/65"> · {row.artist}</span>}
+            </span>
+            <span className="shrink-0 tabular-nums text-navy/80">{daysText(row.days)}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+/** How long the records sold in the period had been on sale, and what sold by format. */
+function SellTimePanel({ speed, formats }: { speed: SalesMetrics["time_to_sell"]; formats: SalesMetrics["formats"] }) {
+  const max = Math.max(...speed.buckets.map((b) => b.units), 1);
+  return (
+    <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+      <section className={panelClass} aria-labelledby="metrics-speed">
+        <h3 id="metrics-speed" className={eyebrowClass}>¿Cuánto tardan en venderse?</h3>
+        {speed.units === 0 || speed.average_days === null || speed.median_days === null ? (
+          <p className="mt-3 text-sm text-navy/70">Aún no hay ventas de discos con fecha de alta en este periodo.</p>
+        ) : (
+          <>
+            <dl className="mt-3 grid grid-cols-2 gap-3">
+              <Figure label="Promedio" value={daysText(speed.average_days)} />
+              <Figure label="La mitad se vende en" value={daysText(speed.median_days)} hint="o menos" />
+            </dl>
+            <ul className="mt-4 space-y-2.5">
+              {speed.buckets.map((bucket, i) => (
+                <li key={bucket.label} className="grid grid-cols-[7.5rem_1fr_2rem] items-center gap-3 text-sm text-navy">
+                  <span>{BUCKET_LABELS[bucket.label] ?? bucket.label}</span>
+                  <span className="h-4 rounded-r bg-navy/[0.04]">
+                    <span
+                      style={{ "--i": i, width: `${(bucket.units / max) * 100}%` } as CSSProperties}
+                      className="grow-x block h-full rounded-r bg-chart-1"
+                    />
+                  </span>
+                  <span className="text-right font-semibold tabular-nums">{bucket.units}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-5 grid gap-5 sm:grid-cols-2">
+              <SpeedList title="Los más rápidos" rows={speed.fastest} />
+              <SpeedList title="Los más lentos" rows={speed.slowest} />
+            </div>
+          </>
+        )}
+        {speed.unknown_units > 0 && (
+          <p className="mt-3 text-xs text-navy/70">
+            {speed.unknown_units} {speed.unknown_units === 1 ? "disco vendido no tenía" : "discos vendidos no tenían"} fecha de alta y no{" "}
+            {speed.unknown_units === 1 ? "cuenta" : "cuentan"} aquí. Las preventas tampoco.
+          </p>
+        )}
+      </section>
+      <section className={panelClass} aria-labelledby="metrics-formats">
+        <h3 id="metrics-formats" className={eyebrowClass}>Por formato</h3>
+        <div className="mt-3">
+          <RankedBars
+            caption="Ingreso bruto por formato"
+            bars={formats.map((f) => ({
+              key: f.name,
+              label: f.name,
+              value: Number(f.gross),
+              detail: `${f.units} ${f.units === 1 ? "disco" : "discos"}${
+                f.average_days !== null ? ` · tardan ${daysText(f.average_days)} en promedio` : ""
+              }`,
+              muted: f.name === "Sin formato"
+            }))}
+          />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/** The shelf today (it doesn't follow the date range). */
+function InventoryPanel({ inventory: { in_stock, stale, stale_days } }: { inventory: SalesMetrics["inventory"] }) {
+  const share = in_stock.units ? Math.round((stale.units / in_stock.units) * 100) : 0;
+  return (
+    <section className={panelClass} aria-labelledby="metrics-inventory">
+      <h3 id="metrics-inventory" className={eyebrowClass}>Inventario hoy</h3>
+      <dl className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <Figure label="Copias a la venta" value={in_stock.units.toLocaleString("es-MX")} hint={`${in_stock.records} discos distintos`} />
+        <Figure label="Valor a precio de venta" value={currency(in_stock.value)} />
+        <Figure label={`${stale_days} días o más sin venderse`} value={stale.units.toLocaleString("es-MX")} hint={`${share}% de las copias`} />
+        <Figure label="Dinero detenido en ellos" value={currency(stale.value)} />
+      </dl>
+      {stale.units > 0 && (
+        <p className="mt-3 text-xs text-navy/70">Puedes ponerles descuento en Punto de venta → Sin vender.</p>
+      )}
+    </section>
+  );
+}
+
 /** Ventas → Métricas: point of sale + online orders for the date range. */
 export function SalesMetricsView({ salesService, dateFrom, dateTo }: Props) {
   const fetchMetrics = useCallback(
@@ -109,9 +230,9 @@ export function SalesMetricsView({ salesService, dateFrom, dateTo }: Props) {
   }
   if (data.summary.count === 0) {
     return (
-      <div className="mt-12 text-center">
-        <p className="text-lg text-navy/40">📊</p>
-        <p className="mt-2 text-sm text-navy/70">No hay ventas en este periodo.</p>
+      <div className="mt-4 space-y-4">
+        <p className="py-8 text-center text-sm text-navy/70">📊 No hay ventas en este periodo.</p>
+        <InventoryPanel inventory={data.inventory} />
       </div>
     );
   }
@@ -284,6 +405,9 @@ export function SalesMetricsView({ salesService, dateFrom, dateTo }: Props) {
           </div>
         </section>
       </div>
+
+      <SellTimePanel speed={data.time_to_sell} formats={data.formats} />
+      <InventoryPanel inventory={data.inventory} />
 
       {/* Stacked, full width: the admin column is ≤1024 px, too narrow for two
           tables side by side. min-w-0 lets long titles truncate instead of

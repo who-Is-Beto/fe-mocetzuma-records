@@ -146,7 +146,7 @@ export function SearchBar({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-navy">{record.title}</span>
                     <span className="block truncate text-xs text-navy/60">
-                      {record.artist?.name ?? "Artista desconocido"}
+                      {record.artist?.name ?? record.category?.name ?? ""}
                       {record.stock <= 0 ? " · Agotado" : ""}
                     </span>
                   </span>

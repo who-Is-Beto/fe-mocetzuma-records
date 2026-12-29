@@ -12,6 +12,9 @@ import { Img } from "../../components/Img";
 import { DeleteArtistDialog } from "./DeleteArtistDialog";
 import { CatalogPicker, DeleteCatalogTermDialog, type CatalogTerm } from "./CatalogPicker";
 import { normName } from "../../app/lib/text";
+import { BarcodeScanner, ScanButton } from "../../components/BarcodeScanner";
+import { BarcodeFromDiscogs } from "./BarcodeFromDiscogs";
+import { RecordPhotos } from "./RecordPhotos";
 import { ProfitPreview } from "./ProfitPreview";
 
 /* ── Types ── */
@@ -34,6 +37,7 @@ type RecordForm = {
   items_inside: string;
   weight_grams: string;
   category_id: string;
+  barcode: string;
   /** Whose units the stock is; quantities only matter with several owners. */
   owners: OwnerRow[];
   featured: boolean;
@@ -58,6 +62,7 @@ const INITIAL_FORM: RecordForm = {
   items_inside: "1",
   weight_grams: "",
   category_id: "",
+  barcode: "",
   owners: [],
   featured: true,
 };
@@ -137,6 +142,7 @@ type AddRecordPageProps = {
     featured?: boolean;
     items_inside?: number;
     weight_grams?: number | null;
+    barcode?: string;
     artist?: { id: string; name: string } | null;
     generes?: { id: string | number; name: string }[];
     category?: { id: string; name: string } | null;
@@ -146,6 +152,8 @@ type AddRecordPageProps = {
     copies?: RecordCopy[];
   } | null;
   onEditDone?: () => void;
+  /** Scanned in Punto de venta and not found: the form starts from it. */
+  initialBarcode?: string;
 };
 
 type CopySource = NonNullable<AddRecordPageProps["editingRecord"]>;
@@ -162,7 +170,7 @@ const PER_COPY_FIELDS: Partial<RecordForm> = {
 
 /* ── Component ── */
 
-export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps = {}) {
+export function AddRecordPage({ editingRecord, onEditDone, initialBarcode = "" }: AddRecordPageProps = {}) {
   const { token, hasPerm } = useAuth();
   const canDeleteArtist = hasPerm("apiApp.delete_artist");
   const [artistToDelete, setArtistToDelete] = useState<Pick<Artist, "id" | "name"> | null>(null);
@@ -214,7 +222,8 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
   const [savingOwner, setSavingOwner] = useState(false);
 
   // Form
-  const [form, setForm] = useState<RecordForm>(INITIAL_FORM);
+  const [form, setForm] = useState<RecordForm>(() => ({ ...INITIAL_FORM, barcode: initialBarcode }));
+  const [scanning, setScanning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitSuccess, setSubmitSuccess] = useState(false);
@@ -224,7 +233,7 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
   useEffect(() => {
     const editingRecord = current;
     if (!editingRecord) return;
-    setForm({
+    setForm((prev) => ({
       title: editingRecord.title || "",
       artist_id: editingRecord.artist?.id ? String(editingRecord.artist.id) : "",
       artist_text: editingRecord.artist?.name || "",
@@ -244,12 +253,14 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
           ? String(editingRecord.weight_grams)
           : "",
       category_id: editingRecord.category?.id ? String(editingRecord.category.id) : "",
+      // A code scanned before picking "Editar este" is saved on that record.
+      barcode: editingRecord.barcode || prev.barcode,
       owners: (editingRecord.owners ?? []).map((o) => ({
         owner_id: String(o.owner),
         quantity: String(o.quantity),
       })),
       featured: editingRecord.featured ?? true,
-    });
+    }));
   }, [current]);
 
   /* ── Submit ── */
@@ -327,6 +338,7 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
         items_inside: Number(form.items_inside) || 1,
         weight_grams: form.weight_grams ? Number(form.weight_grams) : null,
         category: form.category_id ? Number(form.category_id) : null,
+        barcode: form.barcode.trim(),
         // One owner gets the whole stock server-side; several send their split.
         owners: form.owners.map((row) =>
           form.owners.length > 1
@@ -538,6 +550,7 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
             artist_text: prev.artist_text || source.artist?.name || "",
             description: prev.description || source.description || "",
             generes: prev.generes.length ? prev.generes : (source.generes ?? []).map((g) => String(g.id)),
+            barcode: prev.barcode || source.barcode || "",
             category_id: prev.category_id || (source.category?.id ? String(source.category.id) : ""),
             cover_image_url: prev.cover_image_url || source.cover_image_url || "",
             images: prev.images.length ? prev.images : source.images ?? [],
@@ -646,6 +659,22 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
     [searchDiscogsApi, token]
   );
 
+  /** A scanned code: kept on the record and looked up in Discogs. */
+  const onBarcode = useCallback(
+    async (code: string) => {
+      setScanning(false);
+      setForm((prev) => ({ ...prev, barcode: code }));
+      setSearchQuery("");
+      setHasSearched(true);
+      setResults(await searchDiscogsApi(code, true));
+    },
+    [searchDiscogsApi]
+  );
+  // Arrived with a code from Punto de venta.
+  useEffect(() => {
+    if (initialBarcode) void onBarcode(initialBarcode);
+  }, [initialBarcode, onBarcode]);
+
   const onSearchChange = (value: string) => {
     setSearchQuery(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -672,8 +701,10 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
       setForm((prev) => ({
         ...prev,
         description: data.description || prev.description,
-        images: allImages,
+        // Our own photos stay, after the ones from Discogs.
+        images: [...allImages, ...prev.images.filter((image) => !image.includes("discogs.com"))],
         cover_image_url: allImages[0] || prev.cover_image_url,
+        barcode: prev.barcode || (data.barcode ?? ""),
         // Try to match genre
         // Discogs genres + styles → every matching genre, unless the admin already picked.
         generes: prev.generes.length
@@ -761,6 +792,17 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
 
   return (
     <section className="w-full">
+      {scanning && (
+        <BarcodeScanner
+          onClose={() => setScanning(false)}
+          onCode={(code) => {
+            if (isEditing || copyOf) {
+              updateField("barcode", code);
+              setScanning(false);
+            } else void onBarcode(code);
+          }}
+        />
+      )}
       <h2 className="font-display text-xl sm:text-2xl text-denim">
         {copyOf ? "Agregar otra condición" : isEditing ? "Editar disco" : T.admin.addRecord.title}
       </h2>
@@ -846,13 +888,16 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
             <p className="mt-0.5 text-xs text-navy/50">
               Escribe el nombre de un disco o artista para autocompletar los campos.
             </p>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              className={`${inputClass} mt-2`}
-              placeholder="ej. Pink Floyd, Dark Side of the Moon..."
-            />
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                className={`${inputClass} !mt-0`}
+                placeholder="ej. Pink Floyd, Dark Side of the Moon..."
+              />
+              <ScanButton onClick={() => setScanning(true)} />
+            </div>
 
             {searching && (
               <p className="mt-3 text-sm text-navy/50 animate-pulse">
@@ -861,8 +906,10 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
             )}
 
             {!searching && hasSearched && results.length === 0 && (
-              <p className="mt-3 text-sm text-navy/50">
-                No se encontraron resultados.
+              <p className="mt-3 text-sm text-navy/70">
+                {searchQuery || !form.barcode
+                  ? "No se encontraron resultados."
+                  : `Discogs no tiene el código ${form.barcode}. Búscalo por nombre o llena los datos a mano; el código se guarda igual.`}
               </p>
             )}
 
@@ -914,39 +961,6 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
               </div>
             )}
           </div>
-
-          {/* ── Discogs Images — all images collected ── */}
-          {form.images.length > 0 && (
-            <div className="mt-4 rounded-2xl border border-navy/10 bg-white/60 p-4 shadow-sm backdrop-blur">
-              <label className="block text-sm font-semibold text-navy">
-                Imágenes de Discogs ({form.images.length})
-              </label>
-              <p className="mt-0.5 text-xs text-navy/50">
-                Todas las imágenes se guardarán. Selecciona cuál es la principal.
-              </p>
-              <div className="mt-2 flex gap-2 overflow-x-auto pb-2">
-                {form.images.map((img, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => updateField("cover_image_url", img)}
-                    className={`shrink-0 rounded-xl border-2 transition ${
-                      form.cover_image_url === img
-                        ? "border-orange shadow-md"
-                        : "border-transparent hover:border-navy/20"
-                    }`}
-                  >
-                    <Img
-                      src={img}
-                      alt={`Imagen ${idx + 1}`}
-                      width={96}
-                      className="h-20 w-20 sm:h-24 sm:w-24 rounded-xl object-cover"
-                    />
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </>
       )}
 
@@ -955,6 +969,21 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
         className="mt-6 sm:mt-8 flex flex-col gap-4 sm:gap-6"
         onSubmit={(e) => e.preventDefault()}
       >
+        <RecordPhotos
+          images={form.images.length || !form.cover_image_url ? form.images : [form.cover_image_url]}
+          cover={form.cover_image_url}
+          recordService={recordService}
+          onChange={(update) =>
+            setForm((prev) => {
+              const { images, cover } = update({
+                images: prev.images.length || !prev.cover_image_url ? prev.images : [prev.cover_image_url],
+                cover: prev.cover_image_url,
+              });
+              return { ...prev, images, cover_image_url: cover };
+            })
+          }
+        />
+
         {/* Title */}
         <div>
           <label className="block text-sm font-semibold text-navy">
@@ -1340,6 +1369,34 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
           )}
         </div>
 
+        {/* Barcode: what Punto de venta scans */}
+        <div>
+          <label htmlFor="record-barcode" className="block text-sm font-semibold text-navy">Código de barras</label>
+          <div className="mt-1 flex gap-2">
+            <input
+              id="record-barcode"
+              inputMode="numeric"
+              value={form.barcode}
+              onChange={(e) => updateField("barcode", e.target.value)}
+              className={`${inputClass} !mt-0 tabular-nums`}
+              placeholder="7501234567890"
+            />
+            {(isEditing || copyOf) && <ScanButton onClick={() => setScanning(true)} />}
+          </div>
+          {!form.barcode && form.title.trim() && (
+            <BarcodeFromDiscogs
+              // Another record or title: forget the codes found before.
+              key={`${current?.id ?? "new"}-${form.title}`}
+              title={form.title.trim()}
+              artist={form.artist_text.trim()}
+              search={searchDiscogsApi}
+              getDetail={getReleaseDetail}
+              onPick={(code) => updateField("barcode", code)}
+            />
+          )}
+          <p className="mt-1 text-[11px] text-navy/60">Opcional. Con él, este producto se encuentra al escanearlo en Punto de venta.</p>
+        </div>
+
         {/* Release year + Items inside + Weight */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
@@ -1385,6 +1442,11 @@ export function AddRecordPage({ editingRecord, onEditDone }: AddRecordPageProps 
               Para el envío. Se llena desde Discogs; vacío usa default por
               formato (LP 300 g, 7&quot; 100 g, CD 85 g).
             </p>
+            {!form.weight_grams && !form.artist_text.trim() && form.title.trim() && (
+              <p role="status" className="mt-1 text-xs font-semibold text-coral">
+                Sin artista parece no ser un disco: escribe su peso con empaque o el envío se cobrará como el de un LP.
+              </p>
+            )}
           </div>
         </div>
 

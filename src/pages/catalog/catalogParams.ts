@@ -22,7 +22,7 @@ export type CatalogParams = {
   ordering: RecordOrdering;
 };
 
-const ORDERINGS: RecordOrdering[] = ["newest", "price_asc", "price_desc"];
+const ORDERINGS: RecordOrdering[] = ["newest", "price_asc", "price_desc", "title_asc", "title_desc", "artist_asc", "artist_desc"];
 
 /** Multiples of 2 and 3, so the 2/3-column grid always ends on a full row. */
 export const PAGE_SIZES = [12, 24, 48] as const;
@@ -53,6 +53,10 @@ export const ORDERING_LABELS: { [K in RecordOrdering]: string } = {
   newest: "Más recientes",
   price_asc: "Precio: menor a mayor",
   price_desc: "Precio: mayor a menor",
+  title_asc: "Título: A-Z",
+  title_desc: "Título: Z-A",
+  artist_asc: "Artista: A-Z",
+  artist_desc: "Artista: Z-A",
 };
 
 const cleanPrice = (value: string | null) => {

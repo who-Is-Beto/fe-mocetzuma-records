@@ -417,7 +417,7 @@ export function MobileSearch({
                                 <Highlight text={record.title} query={query} />
                               </span>
                               <span className="block truncate text-xs font-medium text-navy/60">
-                                <Highlight text={record.artist?.name ?? "Artista desconocido"} query={query} />
+                                <Highlight text={record.artist?.name ?? record.category?.name ?? ""} query={query} />
                               </span>
                             </span>
                             <span className="shrink-0 text-right">

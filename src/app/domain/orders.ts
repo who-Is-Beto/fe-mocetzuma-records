@@ -30,6 +30,9 @@ export type OrderItem = {
     artist?: { name?: string } | null;
     price?: string | number;
   } | null;
+  /** What it was when it sold: still there after the record is deleted. */
+  title: string;
+  artist: string;
   quantity: number;
   price: string | number;
 };

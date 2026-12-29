@@ -7,7 +7,7 @@ import { loadAnalytics, setConsent, useConsent } from "../app/lib/consent";
  * and as visible as accept. On phones it floats above the bottom nav; the
  * footer's "Preferencias de cookies" brings it back to change the choice.
  */
-export function CookieBanner() {
+export function ConsentNotice() {
   const consent = useConsent();
 
   // Analytics start only once consent exists (this visit or a previous one).
