@@ -24,6 +24,7 @@ import {
   type ShippingAddressValues
 } from "./ShippingAddressFields";
 import { currency } from "../../app/lib/format";
+import { rememberCheckout, useLeftCheckout } from "../../app/lib/presaleCheckout";
 import { presaleTotals, usePresaleBag } from "../../app/lib/presaleBag";
 import { createPresaleService } from "../../app/services/presaleService";
 import { ARRIVAL_TEXT, DEPOSIT_TEXT } from "../../components/presales/presaleText";
@@ -173,6 +174,9 @@ export function CartPage() {
   const { data, isLoading, isError, refetch } = useServiceQuery<
     CartResponse | null
   >([cartService, canUseCart], fetchCart, { enabled: canUseCart });
+
+  // Back from Stripe without paying: free the presale copies that payment was holding.
+  const leftCheckout = useLeftCheckout(canUseCart, presaleService.release, () => setIsCheckingOut(false));
 
   const cart = data ?? null;
   const cartCode = cart?.cart_code ?? getCartCode();
@@ -455,6 +459,7 @@ export function CartPage() {
             : {}),
           accept_terms: true
         });
+        rememberCheckout();
         window.location.assign(checkout_url);
       } catch (err) {
         if (isVerificationError(err)) {
@@ -492,6 +497,7 @@ export function CartPage() {
           : undefined
       );
       if (checkout_url) {
+        if (hasPresale) rememberCheckout();
         window.location.href = checkout_url;
       } else {
         showToast("No pudimos iniciar el pago. Intenta de nuevo.", "error");
@@ -637,6 +643,12 @@ export function CartPage() {
         </div>
         <CheckoutSteps current={deliveryOption ? 1 : 0} />
       </header>
+
+      {leftCheckout && (
+        <p role="status" className="rounded-2xl border border-orange/40 bg-sun/30 px-4 py-3 text-sm text-navy">
+          <strong className="font-semibold">No se hizo ningún cargo.</strong> Tu pedido sigue aquí por si quieres intentarlo otra vez.
+        </p>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-12 lg:items-start lg:gap-8">
         {/* ── Items ── */}

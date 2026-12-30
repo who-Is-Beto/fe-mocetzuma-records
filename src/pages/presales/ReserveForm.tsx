@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { Presale, PresaleDelivery, PresaleOption } from "../../app/domain/presales";
 import { currency } from "../../app/lib/format";
@@ -6,7 +6,8 @@ import { extractErrorMessage, HttpError } from "../../app/lib/httpClient";
 import { useAuth } from "../../app/providers/AuthProvider";
 import { createCartService, type ShippingLocation } from "../../app/services/cartService";
 import { createPresaleService } from "../../app/services/presaleService";
-import { clearBag, type BagPresale } from "../../app/lib/presaleBag";
+import { rememberCheckout } from "../../app/lib/presaleCheckout";
+import type { BagPresale } from "../../app/lib/presaleBag";
 import { ARRIVAL_TEXT, DEPOSIT_TEXT, shortDate } from "../../components/presales/presaleText";
 import { REQUIRED_ADDRESS_FIELDS } from "../cart/addressFields";
 import { ShippingAddressFields, type ShippingAddressValues } from "../cart/ShippingAddressFields";
@@ -43,11 +44,46 @@ const chipClass = (active: boolean, disabled = false) =>
         : "border-navy/15 bg-white/70 text-navy hover:border-orange/60"
   }`;
 
+const payClass = (active: boolean) =>
+  `rounded-2xl border p-4 text-left transition duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange ${
+    active ? "border-orange bg-cream shadow-[inset_0_0_0_1px_theme(colors.orange),0_10px_24px_-14px_rgba(15,63,103,0.5)]" : "border-navy/15 bg-white/85 hover:border-orange/70"
+  }`;
+
+/** What happens and when, with this order's real amounts: today, when it arrives, and the rest. */
+function Timeline({ today, arrival, then, limit }: { today: string; arrival: string; then: string; limit: string }) {
+  const steps = [
+    { when: "Hoy", what: today, note: "" },
+    { when: arrival || "Fecha por confirmar", what: "Llega a la tienda", note: "Te avisamos por correo" },
+    { when: "Al final", what: then, note: limit }
+  ];
+  return (
+    <ol aria-label="Así funciona" className="mt-4 grid grid-cols-3 rounded-2xl bg-white/70 px-2 py-4 ring-1 ring-navy/10">
+      {steps.map((step, i) => (
+        <li key={i} className="relative px-1.5 text-center">
+          {i > 0 && <span aria-hidden="true" className="absolute left-[-50%] right-[50%] top-[7px] h-0.5 bg-orange/40" />}
+          <span aria-hidden="true" className={`relative mx-auto block h-4 w-4 rounded-full ring-4 ring-cream ${i === 0 ? "bg-orange" : "bg-navy"}`} />
+          <span className="mt-2 block text-xs font-semibold text-navy/75">{step.when}</span>
+          <span className="mt-0.5 block text-[13px] font-semibold leading-snug text-navy">{step.what}</span>
+          {step.note && <span className="mt-0.5 block text-[11px] leading-snug text-navy/75">{step.note}</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 const inputClass =
   "mt-1 min-h-[44px] w-full rounded-xl border border-navy/15 bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-orange aria-[invalid=true]:border-coral";
 
 type Props = {
-  presale: Pick<Presale, "title" | "artist" | "cover">;
+  presale: Pick<Presale, "title" | "artist" | "cover" | "estimated_arrival">;
+  /** Priced while nothing is picked, so the ways to pay are never blank. */
+  example: PresaleOption;
+  /** "Appears after the ways to pay": more things for the same order. */
+  extras?: ReactNode;
+  /** Keeps what's picked for when they come back (login, Stripe). */
+  onSave: () => void;
+  /** Bumped when they came back without paying: the button works again. */
+  returned: boolean;
   /** The versions picked (this page's and any other presale in the bag) and how many of each. */
   lines: { option: PresaleOption; quantity: number; presale?: BagPresale }[];
 };
@@ -57,7 +93,7 @@ type Props = {
  * then a review sheet (the order, delivery, money and the 120-day rule) before Stripe. Totals are re-checked by the
  * server; the summary here is what the buyer agrees to.
  */
-export function ReserveForm({ presale, lines }: Props) {
+export function ReserveForm({ presale, example, extras, onSave, returned, lines }: Props) {
   const { token, isAuthenticated, emailVerified, user, resendVerification } = useAuth();
   const location = useLocation();
   const service = useMemo(() => createPresaleService({ getToken: () => token ?? null }), [token]);
@@ -75,10 +111,30 @@ export function ReserveForm({ presale, lines }: Props) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [verifySent, setVerifySent] = useState(false);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const [summarySeen, setSummarySeen] = useState(false);
+  useEffect(() => {
+    const summary = summaryRef.current;
+    if (!summary || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setSummarySeen(entry.isIntersecting), { threshold: 0.25 });
+    observer.observe(summary);
+    return () => observer.disconnect();
+  }, []);
   const firstInvalid = useRef<HTMLElement | null>(null);
 
+  // Back from Stripe with the page as it was left: the sheet closes and the button works again.
+  const [seenReturn, setSeenReturn] = useState(returned);
+  if (returned !== seenReturn) {
+    setSeenReturn(returned);
+    setSending(false);
+    setReviewing(false);
+  }
+
   // Every amount is the sum over the lines (each version × its copies).
-  const sum = (pick: (o: PresaleOption) => string) => money(lines.reduce((t, l) => t + Number(pick(l.option)) * l.quantity, 0));
+  // Nothing picked yet: one copy of the cheapest, as "desde".
+  const nothing = lines.length === 0;
+  const priced = nothing ? [{ option: example, quantity: 1 }] : lines;
+  const sum = (pick: (o: PresaleOption) => string) => money(priced.reduce((t, l) => t + Number(pick(l.option)) * l.quantity, 0));
   const price = sum((o) => o.price);
   const discount = sum((o) => o.full_payment_discount);
   const fullPrice = money(price - discount);
@@ -87,7 +143,7 @@ export function ReserveForm({ presale, lines }: Props) {
 
   const amount =
     choice === "min" ? minimum : choice === "half" ? half : choice === "full" ? fullPrice : Number(custom.replace(",", "."));
-  const isFull = lines.length > 0 && amount >= fullPrice;
+  const isFull = amount >= fullPrice;
   const payNow = isFull ? fullPrice : amount;
   const left = isFull ? 0 : money(price - amount);
   const zip = address.zip.replace(/\D/g, "");
@@ -146,7 +202,7 @@ export function ReserveForm({ presale, lines }: Props) {
 
   const problems: Record<string, string> = {};
   const short = lines.find((l) => l.quantity > l.option.copies_left);
-  if (lines.length === 0) problems.option = "Elige al menos un disco.";
+  if (nothing) problems.option = "Elige tu versión.";
   else if (short) problems.option = `Solo quedan ${short.option.copies_left} de ${short.option.name}.`;
   if (!Number.isFinite(amount) || amount <= 0) problems.amount = "Escribe cuánto quieres pagar hoy.";
   else if (!/^\d+([.,]\d{1,2})?$/.test(String(choice === "custom" ? custom : amount))) problems.amount = "Usa hasta 2 decimales.";
@@ -165,6 +221,10 @@ export function ReserveForm({ presale, lines }: Props) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (nothing) {
+      document.getElementById("presale-versions")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     if (!canSend) {
       setTouched(Object.fromEntries(missing.map((k) => [k, true])));
       firstInvalid.current = document.querySelector<HTMLElement>(`[data-field="${missing[0]}"]`);
@@ -186,7 +246,8 @@ export function ReserveForm({ presale, lines }: Props) {
         ...(delivery === "shipping" ? { shipping_details: { ...address, zip } } : {}),
         accept_terms: true
       });
-      clearBag(); // the order now holds every line
+      onSave(); // kept until it's paid (Mis órdenes clears it): coming back finds it as it was
+      rememberCheckout();
       window.location.assign(checkout_url);
     } catch (err) {
       setSending(false);
@@ -199,107 +260,85 @@ export function ReserveForm({ presale, lines }: Props) {
     }
   };
 
-  if (!isAuthenticated) {
-    return (
-      <div className="rounded-[22px] border border-navy/10 bg-white/80 p-6">
-        <p className="font-semibold text-denim">Para apartar necesitas una cuenta</p>
-        <p className="mt-1 text-sm text-navy/70">Así guardamos tus pagos y tu código de entrega en un solo lugar.</p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Link
-            to="/login"
-            state={{ from: location }}
-            className="inline-flex min-h-[48px] items-center rounded-pill bg-orange px-6 text-sm font-semibold text-charcoal transition hover:-translate-y-0.5 hover:bg-amber"
-          >
-            Iniciar sesión para apartar
-          </Link>
-          <Link
-            to="/register"
-            state={{ from: location }}
-            className="inline-flex min-h-[48px] items-center rounded-pill border border-navy/15 px-6 text-sm font-semibold text-navy transition hover:border-orange hover:text-orange"
-          >
-            Crear cuenta
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  if (emailVerified === false) {
-    return (
-      <div className="rounded-[22px] border border-orange/40 bg-sun/20 p-6">
-        <p className="font-semibold text-denim">Verifica tu correo para apartar</p>
-        <p className="mt-1 text-sm text-navy/75">Te enviamos un enlace a {user?.email}. Ábrelo y vuelve a esta página.</p>
-        <button
-          type="button"
-          disabled={verifySent}
-          onClick={async () => {
-            if (!user?.email) return;
-            await resendVerification(user.email).catch(() => undefined);
-            setVerifySent(true);
-          }}
-          className="mt-4 min-h-[44px] rounded-pill border border-navy/15 bg-white px-5 text-sm font-semibold text-navy disabled:opacity-60"
-        >
-          {verifySent ? "Enlace reenviado" : "Reenviar enlace"}
-        </button>
-      </div>
-    );
-  }
-
   return (
     <form onSubmit={submit} noValidate className="space-y-7">
 
-      {/* 2. Amount */}
-      {lines.length > 0 && (
-        <fieldset>
-          <legend className="text-sm font-semibold text-navy">¿Cuánto pagas hoy?</legend>
-          <div className="mt-2 grid gap-2 min-[420px]:grid-cols-2" role="radiogroup" data-field="amount" tabIndex={-1}>
-            <button type="button" role="radio" aria-checked={choice === "min"} onClick={() => setChoice("min")} className={chipClass(choice === "min")}>
-              <span className="block font-semibold">Apartado mínimo</span>
-              <span className="block text-xs tabular-nums text-navy/70">{currency(minimum)}</span>
-            </button>
+      {/* 2. How to pay: both ways with their numbers, before picking anything */}
+      <fieldset>
+        <legend className="font-display text-lg text-denim">¿Cómo quieres pagar?</legend>
+        <div className="mt-3 grid gap-2.5 min-[440px]:grid-cols-2" role="radiogroup" data-field="amount" tabIndex={-1}>
+          <button type="button" role="radio" aria-checked={choice === "min"} onClick={() => setChoice("min")} className={payClass(choice === "min")}>
+            <span className="text-sm font-semibold text-navy">Apártalo</span>
+            <span className="mt-1 block text-2xl font-bold tabular-nums leading-tight text-navy">
+              {nothing && <span className="mr-1 text-xs font-semibold text-navy/75">desde</span>}
+              {currency(minimum)}
+              <span className="ml-1 text-sm font-semibold text-navy/75">hoy</span>
+            </span>
+            <span className="mt-1 block text-xs leading-relaxed text-navy/75">
+              Y {currency(price - minimum)} después, en hasta 120 días.
+            </span>
+          </button>
+          <button type="button" role="radio" aria-checked={choice === "full"} onClick={() => setChoice("full")} className={payClass(choice === "full")}>
+            <span className="flex flex-wrap items-center gap-x-2 text-sm font-semibold text-navy">
+              Págalo completo
+              {discount > 0 && <span className="rounded-pill bg-orange px-2 py-0.5 text-[11px] font-bold text-charcoal">Ahorras {currency(discount)}</span>}
+            </span>
+            <span className="mt-1 block text-2xl font-bold tabular-nums leading-tight text-navy">
+              {nothing && <span className="mr-1 text-xs font-semibold text-navy/75">desde</span>}
+              {currency(fullPrice)}
+              {discount > 0 && <s className="ml-1.5 text-sm font-normal text-navy/60">{currency(price)}</s>}
+            </span>
+            <span className="mt-1 block text-xs leading-relaxed text-navy/75">Ya no debes nada{delivery === "shipping" ? "; el envío se suma hoy" : ""}.</span>
+          </button>
+        </div>
+        {choice === "half" || choice === "custom" ? (
+          <div className="mt-3 rounded-2xl bg-white/80 p-3 ring-1 ring-navy/10">
             {half > minimum && half < fullPrice && (
-              <button type="button" role="radio" aria-checked={choice === "half"} onClick={() => setChoice("half")} className={chipClass(choice === "half")}>
-                <span className="block font-semibold">La mitad</span>
-                <span className="block text-xs tabular-nums text-navy/70">{currency(half)}</span>
+              <button type="button" onClick={() => setChoice("half")} aria-pressed={choice === "half"} className={`${chipClass(choice === "half")} mb-3 w-full font-semibold sm:w-auto`}>
+                La mitad: {currency(half)}
               </button>
             )}
-            <button type="button" role="radio" aria-checked={choice === "full"} onClick={() => setChoice("full")} className={chipClass(choice === "full")}>
-              <span className="block font-semibold">Pago completo</span>
-              <span className="block text-xs tabular-nums text-navy/70">
-                {currency(fullPrice)}
-                {discount > 0 && <span className="ml-1 font-semibold text-orange">ahorras {currency(discount)}</span>}
-              </span>
-            </button>
-            <button type="button" role="radio" aria-checked={choice === "custom"} onClick={() => setChoice("custom")} className={chipClass(choice === "custom")}>
-              <span className="block font-semibold">Otra cantidad</span>
-              <span className="block text-xs text-navy/70">Desde {currency(minimum)}</span>
-            </button>
-          </div>
-          {choice === "custom" && (
-            <label className="mt-3 block max-w-xs">
-              <span className="text-xs font-semibold text-navy/80">Cantidad en pesos</span>
+            <label className="block max-w-xs">
+              <span className="text-xs font-semibold text-navy/80">Otra cantidad en pesos, desde {currency(minimum)}</span>
               <span className="relative block">
-                <span className="pointer-events-none absolute left-3 top-1/2 mt-0.5 -translate-y-1/2 text-sm text-navy/60">$</span>
+                <span className="pointer-events-none absolute left-3 top-1/2 mt-0.5 -translate-y-1/2 text-base text-navy/60">$</span>
                 <input
-                  autoFocus
                   inputMode="decimal"
-                  value={custom}
-                  onChange={(e) => setCustom(e.target.value.replace(/[^\d.,]/g, ""))}
+                  value={choice === "custom" ? custom : ""}
+                  placeholder={String(half)}
+                  onChange={(e) => {
+                    setChoice("custom");
+                    setCustom(e.target.value.replace(/[^\d.,]/g, ""));
+                  }}
                   onBlur={() => setTouched((t) => ({ ...t, amount: true }))}
                   aria-invalid={Boolean(shown("amount")) || undefined}
-                  className={`${inputClass} pl-7 tabular-nums`}
+                  className={`${inputClass} pl-7 text-base tabular-nums`}
                 />
               </span>
             </label>
-          )}
-          {shown("amount") && <p className="mt-1.5 text-sm text-coral">{problems.amount}</p>}
-        </fieldset>
-      )}
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setChoice(half > minimum && half < fullPrice ? "half" : "custom")}
+            className="mt-1 min-h-[44px] text-sm font-semibold text-denim underline decoration-orange/60 underline-offset-4 hover:text-orange"
+          >
+            Prefiero pagar otra cantidad hoy
+          </button>
+        )}
+        {shown("amount") && <p className="mt-1.5 text-sm text-coral">{problems.amount}</p>}
+        <Timeline
+          today={isFull ? `Pagas ${currency(fullPrice)}` : Number.isFinite(amount) && amount >= minimum ? `Pagas ${currency(amount)} y queda apartado` : "Apartas tu copia"}
+          arrival={presale.estimated_arrival}
+          then={isFull ? (delivery === "shipping" ? "Te lo enviamos" : "Pasas por él") : Number.isFinite(left) && left > 0 ? `Pagas los ${currency(left)} que faltan` : "Pagas lo que falte"}
+          limit={isFull ? "" : `Tienes hasta el ${shortDate(addDays(120))}`}
+        />
+      </fieldset>
 
       {/* 3. Delivery */}
       <fieldset>
-        <legend className="text-sm font-semibold text-navy">¿Cómo lo recibes?</legend>
-        <div className="mt-2 grid gap-2 min-[420px]:grid-cols-2" role="radiogroup">
+        <legend className="font-display text-lg text-denim">¿Cómo lo recibes?</legend>
+        <div className="mt-3 grid gap-2 min-[420px]:grid-cols-2" role="radiogroup">
           <button type="button" role="radio" aria-checked={delivery === "pickup"} onClick={() => setDelivery("pickup")} className={chipClass(delivery === "pickup")}>
             <span className="block font-semibold">Recoger en tienda</span>
             <span className="block text-xs text-navy/70">Sin costo, con tu código</span>
@@ -336,10 +375,14 @@ export function ReserveForm({ presale, lines }: Props) {
         )}
       </fieldset>
 
-      {/* 4. Summary + terms */}
-      {lines.length > 0 && (
-        <div className="rounded-[22px] bg-navy p-5 text-cream sm:p-6">
-          <ul className="mb-4 space-y-1 border-b border-cream/15 pb-4 text-sm">
+      {!nothing && extras}
+
+      {/* 4. Summary + the button: always there, it says what's missing */}
+      {(
+        <div ref={summaryRef} className="scroll-mt-6 rounded-[22px] bg-navy p-5 text-cream sm:p-6">
+          {nothing ? (
+            <p className="mb-4 border-b border-cream/15 pb-4 text-sm text-cream/85">Elige tu versión arriba y aquí ves tu total.</p>
+          ) : <ul className="mb-4 space-y-1 border-b border-cream/15 pb-4 text-sm">
             {lines.map((l) => (
               <li key={l.option.id} className="flex items-baseline justify-between gap-4">
                 <span className="min-w-0 text-cream/85">
@@ -348,15 +391,15 @@ export function ReserveForm({ presale, lines }: Props) {
                 <span className="shrink-0 tabular-nums">{currency(Number(l.option.price) * l.quantity)}</span>
               </li>
             ))}
-          </ul>
+          </ul>}
           <dl className="space-y-2 text-sm">
             <div className="flex items-baseline justify-between gap-4">
               <dt className="text-cream/75">Hoy pagas</dt>
               <dd className="text-2xl font-semibold tabular-nums">
-                {Number.isFinite(payNow) && payNow > 0 ? currency(payNow + shippingNow) : "—"}
+                {!nothing && Number.isFinite(payNow) && payNow > 0 ? currency(payNow + shippingNow) : "—"}
               </dd>
             </div>
-            {isFull ? (
+            {nothing ? null : isFull ? (
               <p className="text-cream/80">
                 Pago completo{discount > 0 ? ` con ${currency(discount)} de descuento` : ""}
                 {delivery === "shipping" ? ", envío incluido" : ""}. No te faltará nada.
@@ -377,19 +420,56 @@ export function ReserveForm({ presale, lines }: Props) {
             )}
           </dl>
 
-          <button
-            type="submit"
-            aria-disabled={!canSend}
-            aria-describedby={!canSend && missing.length ? `${ids}-missing` : undefined}
-            className={`mt-5 inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-pill px-7 text-sm font-semibold transition duration-300 ${
-              canSend
-                ? "bg-orange text-charcoal hover:-translate-y-0.5 hover:bg-amber active:translate-y-0"
-                : "cursor-not-allowed bg-cream/20 text-cream/70"
-            }`}
-          >
-            Revisar y pagar <span aria-hidden="true">→</span>
-          </button>
-          {!canSend && !sending && missing.length > 0 && (
+          {isAuthenticated && emailVerified !== false ? (
+            <button
+              type="submit"
+              disabled={sending}
+              aria-describedby={!canSend && missing.length ? `${ids}-missing` : undefined}
+              className={`mt-5 inline-flex min-h-[56px] w-full items-center justify-center gap-2 rounded-pill px-7 text-base font-semibold transition duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream ${
+                canSend
+                  ? "bg-orange text-charcoal hover:-translate-y-0.5 hover:bg-amber active:translate-y-0"
+                  : "bg-cream/20 text-cream hover:bg-cream/30"
+              }`}
+            >
+              {nothing ? "Elegir mi versión" : isFull ? "Revisar y pagar" : "Revisar y apartar"} <span aria-hidden="true">→</span>
+            </button>
+          ) : !isAuthenticated ? (
+            <div className="mt-5">
+              <Link
+                to="/login"
+                state={{ from: location }}
+                onClick={onSave}
+                className="inline-flex min-h-[56px] w-full items-center justify-center rounded-pill bg-orange px-6 text-base font-semibold text-charcoal transition hover:-translate-y-0.5 hover:bg-amber"
+              >
+                Iniciar sesión para apartar
+              </Link>
+              <p className="mt-2 text-center text-sm text-cream/85">
+                ¿Primera vez?{" "}
+                <Link to="/register" state={{ from: location }} onClick={onSave} className="inline-flex min-h-[44px] items-center font-semibold text-sun underline underline-offset-4">
+                  Crea tu cuenta
+                </Link>
+                . Ahí ves tus pagos y tu código de entrega.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-5 rounded-2xl bg-cream/10 p-4 text-sm">
+              <p className="font-semibold">Verifica tu correo para apartar</p>
+              <p className="mt-1 text-cream/80">Te enviamos un enlace a {user?.email}. Ábrelo y vuelve a esta página.</p>
+              <button
+                type="button"
+                disabled={verifySent}
+                onClick={async () => {
+                  if (!user?.email) return;
+                  await resendVerification(user.email).catch(() => undefined);
+                  setVerifySent(true);
+                }}
+                className="mt-3 min-h-[44px] rounded-pill bg-cream px-5 font-semibold text-navy disabled:opacity-60"
+              >
+                {verifySent ? "Enlace reenviado" : "Reenviar enlace"}
+              </button>
+            </div>
+          )}
+          {isAuthenticated && !nothing && !canSend && !sending && missing.length > 0 && (
             <p id={`${ids}-missing`} className="mt-2 text-center text-xs text-cream/75">
               Para continuar: {Object.values(problems)[0].charAt(0).toLowerCase()}
               {Object.values(problems)[0].slice(1, -1)}
@@ -401,7 +481,23 @@ export function ReserveForm({ presale, lines }: Props) {
               {error}
             </p>
           )}
-          <p className="mt-3 text-center text-xs text-cream/60">Antes de pagar ves todo tu pedido.</p>
+          {isAuthenticated && <p className="mt-3 text-center text-xs text-cream/75">Todavía no pagas: primero ves todo tu pedido.</p>}
+        </div>
+      )}
+      {/* Phones: the price of today never leaves the screen while they decide */}
+      {!nothing && !summarySeen && (
+        <div className="fixed inset-x-3 bottom-[6.5rem] z-20 flex animate-toast-in items-center justify-between gap-3 rounded-2xl bg-navy px-4 py-2.5 text-cream shadow-panel motion-reduce:animate-none lg:hidden">
+          <p className="min-w-0 leading-tight">
+            <span className="block text-xs text-cream/80">Hoy pagas</span>
+            <span className="text-lg font-bold tabular-nums">{Number.isFinite(payNow) && payNow > 0 ? currency(payNow + shippingNow) : "—"}</span>
+          </p>
+          <button
+            type="button"
+            onClick={() => summaryRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })}
+            className="min-h-[44px] shrink-0 rounded-pill bg-orange px-5 text-sm font-semibold text-charcoal"
+          >
+            Continuar
+          </button>
         </div>
       )}
       <ReviewSheet

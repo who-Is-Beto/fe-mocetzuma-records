@@ -6,6 +6,7 @@ import { useSeo } from "../../app/hooks/useSeo";
 import { currency } from "../../app/lib/format";
 import { HttpError } from "../../app/lib/httpClient";
 import { removePresale, setPresaleLines, usePresaleBag } from "../../app/lib/presaleBag";
+import { useLeftCheckout } from "../../app/lib/presaleCheckout";
 import { useAuth } from "../../app/providers/AuthProvider";
 import { createPresaleService } from "../../app/services/presaleService";
 import { Img } from "../../components/Img";
@@ -23,16 +24,12 @@ import {
 } from "../../components/presales/presaleText";
 import { SubscribeBox } from "../../components/presales/SubscribeBox";
 import { ReserveForm } from "./ReserveForm";
+import { AddToOrder } from "./AddToOrder";
 import { VersionPicker } from "./VersionPicker";
+import { maxFor } from "./versionLimits";
 
 const barButton =
   "group inline-flex min-h-[44px] items-center gap-2 rounded-pill border border-navy/15 bg-white/70 px-4 text-sm font-semibold text-navy transition hover:-translate-y-0.5 hover:border-orange hover:text-orange active:translate-y-0 active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange";
-
-const STEPS = [
-  { n: "1", title: "Aparta tu copia", text: "Paga el mínimo, la mitad o lo que quieras. Si pagas completo te cuesta menos." },
-  { n: "2", title: "Liquida en 120 días", text: "Desde Mis órdenes, en línea; o en la tienda en efectivo, tarjeta o transferencia." },
-  { n: "3", title: "Recoge o recibe", text: "Te avisamos cuando llegue. Se entrega solo con tu código de preventa." }
-];
 
 /** /preventas/:slug — one presale: the record, its versions and the reservation. */
 export function PresalePage() {
@@ -41,7 +38,13 @@ export function PresalePage() {
   const service = useMemo(() => createPresaleService({ getToken: () => token ?? null }), [token]);
   const fetchPresale = useCallback(() => service.get(slug), [service, slug]);
   const { data: presale, isLoading, error, refetch } = useServiceQuery<Presale>([service, slug], fetchPresale);
-  // Copies per version id; null until the buyer touches a stepper (until then, picks saved in the bag).
+  // Back from Stripe without paying: their copies are free again and the page shows it.
+  const [returns, setReturns] = useState(false);
+  const leftCheckout = useLeftCheckout(Boolean(token), service.release, () => {
+    setReturns((n) => !n);
+    refetch().catch(() => undefined);
+  });
+  // Copies per version id; null until the buyer picks one (until then, picks saved in the bag).
   const [picked, setPicked] = useState<Record<number, number> | null>(null);
   const [focusId, setFocusId] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
@@ -95,8 +98,9 @@ export function PresalePage() {
   // Other presales already in the bag go in the same order; this one's saved picks come back.
   const others = bag.filter((l) => l.presale.slug !== presale.slug);
   const saved = Object.fromEntries(bag.filter((l) => l.presale.slug === presale.slug).map((l) => [l.option.id, l.quantity]));
-  // Nothing is picked on arrival: the buyer chooses (a version may be out of reach for them).
-  const quantities = picked ?? saved;
+  // One version: it's already theirs to buy, one copy. Several: the buyer chooses.
+  const only = options.length === 1 && maxFor(options[0]) > 0 ? { [options[0].id]: 1 } : {};
+  const quantities = picked ?? (Object.keys(saved).length ? saved : only);
   const lines = options
     .filter((o) => (quantities[o.id] ?? 0) > 0)
     .map((o) => ({ option: o, quantity: quantities[o.id], presale: here }));
@@ -109,10 +113,17 @@ export function PresalePage() {
     setPresaleLines(here, lines);
     navigate("/carrito");
   };
+  const toStore = () => {
+    setPresaleLines(here, lines);
+    navigate("/catalogo");
+  };
   // Stats and photo follow a picked version; with none picked, the presale's own cover.
   const option: PresaleOption | null = lines.find((l) => l.option.id === focusId)?.option ?? lines[0]?.option ?? null;
-  const minDeposit = options.length ? Math.min(...options.map((o) => Number(o.min_deposit))) : 0;
-  const { left, total } = copiesSummary(presale);
+  const { left } = copiesSummary(presale);
+  // What the page prices while nothing is picked: the cheapest version they can still get.
+  const buyable = options.filter((o) => o.copies_left > 0);
+  const cheapest = [...(buyable.length ? buyable : options)].sort((a, b) => Number(a.price) - Number(b.price))[0];
+  const samePrice = options.every((o) => o.price === options[0].price);
   const closed = daysUntil(presale.purchase_deadline) < 0 || presale.status !== "published";
   const soldOut = left <= 0;
   const image = option?.image ?? presale.cover;
@@ -160,7 +171,8 @@ export function PresalePage() {
           {/* Cover: sticks beside the form on desktop, swaps with the version */}
           <div className="lg:col-span-6">
             <div className="lg:sticky lg:top-28">
-              <div className="relative aspect-square overflow-hidden rounded-[26px] bg-sand shadow-panel ring-1 ring-navy/10">
+              {/* Smaller on phones, so the price is on the first screen */}
+              <div className="relative mx-auto aspect-square max-w-[15rem] overflow-hidden rounded-[26px] bg-sand shadow-panel ring-1 ring-navy/10 sm:max-w-[24rem] lg:max-w-none">
                 {image ? (
                   <Img
                     key={image}
@@ -190,8 +202,36 @@ export function PresalePage() {
               {presale.title}
             </h1>
 
+            {/* The price before anything else, then when it arrives and closes */}
+            {cheapest && (
+              <p className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                {!option && !samePrice && <span className="text-sm font-semibold text-navy/75">Desde</span>}
+                <span className="text-4xl font-bold tabular-nums leading-none text-navy">{currency((option ?? cheapest).price)}</span>
+                {!closed && !soldOut && (
+                  <span className="rounded-pill bg-sun px-3 py-1 text-sm font-semibold text-navy">
+                    Apártalo hoy con {currency((option ?? cheapest).min_deposit)}
+                  </span>
+                )}
+              </p>
+            )}
+            <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-navy">
+              <li>
+                <span aria-hidden="true">📦</span> Llega: <strong className="font-semibold">{presale.estimated_arrival || "por confirmar"}</strong>
+              </li>
+              <li className={daysUntil(presale.purchase_deadline) <= 3 ? "font-semibold text-coral" : ""}>
+                <span aria-hidden="true">⏳</span> {closingLabel(presale.purchase_deadline)}
+                {daysUntil(presale.purchase_deadline) >= 0 && daysUntil(presale.purchase_deadline) <= 14 ? ` (${shortDate(presale.purchase_deadline)})` : ""}
+              </li>
+            </ul>
+
+            {leftCheckout && (
+              <p role="status" className="mt-5 rounded-2xl border border-orange/40 bg-sun/30 px-4 py-3 text-sm text-navy">
+                <strong className="font-semibold">No se hizo ningún cargo.</strong> Tu selección sigue aquí por si quieres intentarlo otra vez.
+              </p>
+            )}
+
             {!closed && !soldOut && (
-              <div className="mt-6">
+              <div id="presale-versions" className="mt-7 scroll-mt-6">
                 <VersionPicker
                   options={options}
                   quantities={quantities}
@@ -199,52 +239,8 @@ export function PresalePage() {
                   onChange={(o, quantity) => setPicked({ ...quantities, [o.id]: quantity })}
                   onFocus={(o) => setFocusId(o.id)}
                 />
-                {lines.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-x-5">
-                    <button
-                      type="button"
-                      onClick={addAnother}
-                      className="min-h-[44px] text-sm font-semibold text-denim underline decoration-orange/60 underline-offset-4 hover:text-orange"
-                    >
-                      + Agregar otra preventa al mismo pedido
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toCart}
-                      className="min-h-[44px] text-sm font-semibold text-denim underline decoration-orange/60 underline-offset-4 hover:text-orange"
-                    >
-                      🛒 Pagar junto con mi carrito
-                    </button>
-                  </div>
-                )}
               </div>
             )}
-
-            <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-y border-navy/10 py-5 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
-              <div>
-                <dt className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy/60">Precio</dt>
-                <dd className="mt-0.5 text-lg font-semibold tabular-nums text-navy">{currency(option?.price ?? presale.price_from ?? 0)}</dd>
-              </div>
-              <div>
-                <dt className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy/60">Apártalo con</dt>
-                <dd className="mt-0.5 text-lg font-semibold tabular-nums text-navy">{currency(option?.min_deposit ?? minDeposit)}</dd>
-              </div>
-              <div>
-                <dt className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy/60">Copias</dt>
-                <dd className={`mt-0.5 text-lg font-semibold ${soldOut ? "text-coral" : "text-navy"}`}>
-                  {(option ? option.copies_left : left) <= 0 ? "Agotado" : `${option ? option.copies_left : left} de ${option ? option.copies : total}`}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy/60">Llega</dt>
-                <dd className="mt-0.5 text-lg font-semibold text-navy">{presale.estimated_arrival || "Por confirmar"}</dd>
-              </div>
-            </dl>
-
-            <p className={`mt-4 text-sm font-semibold ${daysUntil(presale.purchase_deadline) <= 3 ? "text-coral" : "text-navy/75"}`}>
-              {closingLabel(presale.purchase_deadline)}
-              {daysUntil(presale.purchase_deadline) >= 0 ? ` · último día ${shortDate(presale.purchase_deadline)}` : ""}
-            </p>
 
             <div className="mt-8">
               {closed || soldOut ? (
@@ -258,7 +254,16 @@ export function PresalePage() {
               ) : (
                 <>
                   {others.length > 0 && <BagSummary lines={others} />}
-                  <ReserveForm presale={presale} lines={[...lines, ...others]} />
+                  <ReserveForm
+                    presale={presale}
+                    example={cheapest}
+                    lines={[...lines, ...others]}
+                    onSave={() => setPresaleLines(here, lines)}
+                    returned={returns}
+                    extras={
+                      <AddToOrder slug={presale.slug} onAnotherPresale={addAnother} onPayWithCart={toCart} onBrowseStore={toStore} />
+                    }
+                  />
                 </>
               )}
             </div>
@@ -266,24 +271,28 @@ export function PresalePage() {
         </div>
       </div>
 
-      <section aria-labelledby="presale-how" className="border-t border-navy/10 pt-12">
-        <h2 id="presale-how" className="font-display text-2xl text-denim sm:text-3xl">Cómo funciona la preventa</h2>
-        <ol className="mt-8 grid gap-6 md:grid-cols-3">
-          {STEPS.map((step) => (
-            <li key={step.n} className="rounded-[22px] bg-white/70 p-6 ring-1 ring-navy/10">
-              <span className="font-display text-3xl text-orange" aria-hidden="true">{step.n}</span>
-              <p className="mt-3 font-semibold text-denim">{step.title}</p>
-              <p className="mt-1.5 text-sm leading-relaxed text-navy/75">{step.text}</p>
-            </li>
-          ))}
-        </ol>
-        <p className="mt-6 text-sm text-navy/70">
-          Si no liquidas a tiempo, pierdes tu apartado.{" "}
-          <Link to="/terminos-y-condiciones#preventas" className="font-semibold text-navy underline underline-offset-2 hover:text-orange">
-            Lee las condiciones completas
-          </Link>
-          .
-        </p>
+      <section aria-labelledby="presale-how" className="rounded-[22px] bg-white/70 p-5 ring-1 ring-navy/10 sm:p-7">
+        <h2 id="presale-how" className="font-display text-xl text-denim">Preguntas rápidas</h2>
+        <dl className="mt-4 grid gap-x-8 gap-y-5 text-sm leading-relaxed text-navy/80 md:grid-cols-3">
+          <div>
+            <dt className="font-semibold text-navy">¿Dónde pago lo que falta?</dt>
+            <dd className="mt-1">En línea desde Mis órdenes, de poco en poco si quieres, o en la tienda con efectivo, tarjeta o transferencia.</dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-navy">¿Y si no termino de pagar?</dt>
+            <dd className="mt-1">
+              Después de los 120 días pierdes tu apartado.{" "}
+              <Link to="/terminos-y-condiciones#preventas" className="font-semibold text-navy underline underline-offset-2 hover:text-orange">
+                Lee las condiciones
+              </Link>
+              .
+            </dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-navy">¿Cómo lo recojo?</dt>
+            <dd className="mt-1">Con el código que te damos al apartar. Si pides envío, te lo mandamos cuando llegue y esté pagado.</dd>
+          </div>
+        </dl>
       </section>
 
       <RelatedPicks key={presale.slug} search={presale.artist} title="Mientras llega, otros discos para ti" />

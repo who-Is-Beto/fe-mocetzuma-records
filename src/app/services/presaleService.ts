@@ -45,6 +45,8 @@ export function createPresaleService(config: Config = {}) {
       }),
     reserve: (input: ReserveInput) =>
       http<{ checkout_url: string; code: string }>(`${root}/reserve/`, { method: "POST", body: input, ...auth() }),
+    /** Back from Stripe without paying: frees the copies that payment was holding. */
+    release: () => http<{ released: number }>(`${root}/release/`, { method: "POST", ...auth() }),
     /** No amount settles the whole balance; an amount is an abono (≥ 100, multiple of 50). */
     settle: (code: string, amount?: number) =>
       http<{ checkout_url: string }>(`${root}/orders/${code}/settle/`, {

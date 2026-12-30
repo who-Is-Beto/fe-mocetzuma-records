@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
  *
  * Always on, whatever the choice — the site can't work without them:
  *   - moctezuma-session (login) and moctezuma-cart-code (cart), localStorage
+ *   - moctezuma-presale-bag (picked presales) and moctezuma-presale-checkout (this tab went to pay)
  *   - this consent record
  *
  * Only after "Aceptar" (none of it is written or loaded after "Rechazar"):
