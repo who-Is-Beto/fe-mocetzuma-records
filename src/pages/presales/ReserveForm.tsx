@@ -49,13 +49,9 @@ const payClass = (active: boolean) =>
     active ? "border-orange bg-cream shadow-[inset_0_0_0_1px_theme(colors.orange),0_10px_24px_-14px_rgba(15,63,103,0.5)]" : "border-navy/15 bg-white/85 hover:border-orange/70"
   }`;
 
-/** What happens and when, with this order's real amounts: today, when it arrives, and the rest. */
-function Timeline({ today, arrival, then, limit }: { today: string; arrival: string; then: string; limit: string }) {
-  const steps = [
-    { when: "Hoy", what: today, note: "" },
-    { when: arrival || "Fecha por confirmar", what: "Llega a la tienda", note: "Te avisamos por correo" },
-    { when: "Al final", what: then, note: limit }
-  ];
+/** What happens and when, in order and with this order's real amounts. The balance goes
+ *  before the arrival: its 120 days run from today, whenever the record comes. */
+function Timeline({ steps }: { steps: { when: string; what: string; note?: string }[] }) {
   return (
     <ol aria-label="Así funciona" className="mt-4 grid grid-cols-3 rounded-2xl bg-white/70 px-2 py-4 ring-1 ring-navy/10">
       {steps.map((step, i) => (
@@ -328,10 +324,23 @@ export function ReserveForm({ presale, example, extras, onSave, returned, lines 
         )}
         {shown("amount") && <p className="mt-1.5 text-sm text-coral">{problems.amount}</p>}
         <Timeline
-          today={isFull ? `Pagas ${currency(fullPrice)}` : Number.isFinite(amount) && amount >= minimum ? `Pagas ${currency(amount)} y queda apartado` : "Apartas tu copia"}
-          arrival={presale.estimated_arrival}
-          then={isFull ? (delivery === "shipping" ? "Te lo enviamos" : "Pasas por él") : Number.isFinite(left) && left > 0 ? `Pagas los ${currency(left)} que faltan` : "Pagas lo que falte"}
-          limit={isFull ? "" : `Tienes hasta el ${shortDate(addDays(120))}`}
+          steps={
+            isFull
+              ? [
+                  { when: "Hoy", what: `Pagas ${currency(fullPrice)}` },
+                  { when: presale.estimated_arrival || "Fecha por confirmar", what: "Llega a la tienda", note: "Te avisamos por correo" },
+                  { when: "Al llegar", what: delivery === "shipping" ? "Te lo enviamos" : "Pasas por él" }
+                ]
+              : [
+                  { when: "Hoy", what: Number.isFinite(amount) && amount >= minimum ? `Pagas ${currency(amount)} y queda apartado` : "Apartas tu copia" },
+                  {
+                    when: `Hasta el ${shortDate(addDays(120))}`,
+                    what: Number.isFinite(left) && left > 0 ? `Pagas los ${currency(left)} que faltan` : "Pagas lo que falte",
+                    note: "De una vez o en partes"
+                  },
+                  { when: presale.estimated_arrival || "Fecha por confirmar", what: "Llega a la tienda", note: "Te avisamos por correo" }
+                ]
+          }
         />
       </fieldset>
 
